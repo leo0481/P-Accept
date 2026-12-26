@@ -39,6 +39,7 @@ STAGE_DESCRIPTIONS: dict[str, str] = {
     "proposal_duel": "Idea-Stage swapped A/B conditional value duel (v4_1p)",
     "proposal_prosecutor": "Idea-Stage conditional value prosecutor (V | H=1, v4_1p)",
     "proposal_crosscheck": "Idea-Stage conceptual value cross-checker (v4_1p)",
+    "figure_review": "Figure review: a fixed checklist for the candidate's own figures (not part of P(Accept))",
 }
 
 
@@ -267,6 +268,13 @@ def _validate_subagent_payload(task: dict[str, Any], parsed: dict[str, Any]) -> 
         from p_accept.rubric import validate_ruler_stage_a_payload
 
         validate_ruler_stage_a_payload(parsed)
+        return
+    if stage == "figure_review":
+        from p_accept.figure_review import parse_answers
+
+        validated = parse_answers(parsed, [int(number) for number in tpl.get("figures", [])])
+        parsed.clear()
+        parsed.update(validated)
         return
     if stage == "stage_a_v41":
         from p_accept.rubric import validate_v41_stage_a_payload
