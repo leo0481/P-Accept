@@ -2865,10 +2865,20 @@ def build_parser() -> argparse.ArgumentParser:
     from p_accept.gui.launch import add_gui_parser
 
     add_gui_parser(sub)
+    sub.add_parser(
+        "autopipeline",
+        help="Code-enforced autonomous research pipeline control plane (S1..S6)",
+        add_help=False,
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
+    effective_argv = list(sys.argv[1:] if argv is None else argv)
+    if effective_argv and effective_argv[0] == "autopipeline":
+        from p_accept.autopipeline.cli import main as autopipeline_main
+
+        return int(autopipeline_main(effective_argv[1:]))
     parser = build_parser()
     args = parser.parse_args(argv)
     return int(args.func(args))
