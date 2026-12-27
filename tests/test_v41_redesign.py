@@ -1420,6 +1420,11 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
                 self.stage_b_dims.append("overall")
             elif (m_dim := re.search(r"on `([a-z_]+)` ONLY", usr_p)):
                 self.stage_b_dims.append(m_dim.group(1))
+                if m_dim.group(1) == "clarity":
+                    # Only Stage A dossiers enter this ranking. Raw markers occur in the PDFs.
+                    assert "Exposition, Notation & Specification Completeness" in usr_p
+                    assert "CAND_HBM_TOK" not in usr_p and "PEER_TOK_" not in usr_p
+                    assert "clarity_feedback" not in usr_p
             blocks = []
             for chunk in usr_p.split("[Paper_")[1:]:
                 aid = "Paper_" + chunk[:2]
@@ -1432,12 +1437,6 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
                 blocks.append((aid, sc))
             order = [a for a, _ in sorted(blocks, key=lambda x: (-x[1], x[0]))]
             out = {"ranking": order}
-            if "clarity_feedback" in usr_p:
-                assert usr_p.count("Original opening (truncated, evidence only)") == len(order)
-                out["clarity_feedback"] = {
-                    aid: ("Improve the candidate transition." if "CAND_HBM_TOK" in chunk else "Private peer note.")
-                    for (aid, _), chunk in zip(blocks, usr_p.split("[Paper_")[1:])
-                }
             if "OVERALL MERIT" in usr_p:
                 out["brief_rationales"] = {order[0]: "Top peer."}
             return EvalResponse(model=self.model, provider=self.provider, raw_text="{}", parsed=out)
@@ -1460,10 +1459,10 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
             assert rc == 0
             payload = json.loads(out_p.with_suffix(".json").read_text(encoding="utf-8"))
             results_by_mode[(cand_label, mode)] = payload
-            assert payload["ranking"]["clarity_source"] == "opening"
-            assert set(payload["ranking"]["clarity_feedback"]) == {"Improve the candidate transition."}
-            assert "Private peer note" not in json.dumps(payload)
-            assert "Improve the candidate transition." in out_p.read_text()
+            assert "clarity" in payload["ranking"]["dim_percentiles"]
+            assert not {"clarity_source", "clarity_feedback"}.intersection(payload["ranking"])
+            assert payload["desk_check"]["venue"] == "ICML"
+            assert "Desk check" in out_p.read_text(encoding="utf-8")
             if mode == "standard":
                 assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (11, 18, 1, 1, 0)
                 assert ev.stage_a_order[0] == "CAND"

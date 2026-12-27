@@ -2065,11 +2065,6 @@ function renderReport() {
     buildVerdictCard(p),
     p.provisional_top ? el("p", { class: "panel-section", text: t("provisionalIclr") }) : null,
     buildDiagnosticsCard(p),
-    p.ranking?.clarity_feedback?.length ? el("section", { class: "panel-section" }, [
-      el("h2", { class: "section-title", text: t("writingEdits") }),
-      el("p", { text: t("writingLimit") }),
-      ...p.ranking.clarity_feedback.map(text => el("p", { text })),
-    ]) : null,
     p.desk_check ? deskFindings(p.desk_check) : null,
     buildReceiptAndSanityCard(p),
     (p.pairwise && Array.isArray(p.pairwise.anchor_details) && p.pairwise.anchor_details.length) ? buildPairwiseCard(p.pairwise) : null,

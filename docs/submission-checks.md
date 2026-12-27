@@ -44,4 +44,4 @@ An unnumbered AI Disclosure Statement before References satisfies both official 
 
 PDF extraction may reorder columns, include running headers, skip scanned text or miss nonstandard headings. Page counts estimate the last page containing main text, including mixed pages. A heading match cannot prove substantive adequacy. Inspect the rendered file. The local result contains rule IDs, status and remediation guidance without copying author names or raw text. Manually check coauthor identities, citations, forms and external obligations.
 
-The [controlled checks](../tests/test_submission_checks.py) use synthetic PDFs. The [experiment summary](../results/stage1_revision/README.md) describes separate validation of writing edits, cost and calibration.
+The [controlled checks](../tests/test_submission_checks.py) use synthetic PDFs. The [experiment summary](../results/stage1_revision/README.md#checks-and-reproducibility) reports coverage by venue and explains the limits of these tests.

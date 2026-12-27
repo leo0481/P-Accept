@@ -10,17 +10,6 @@ from typing import Any
 
 
 def sections(payload: dict[str, Any]):
-    rank = payload.get("ranking") or {}
-    if rank.get("clarity_source") == "opening":
-        edits = list(dict.fromkeys(rank.get("clarity_feedback", [])))
-        yield "Writing clarity", [
-            "Each manuscript contributed up to 4,000 characters from its blinded abstract and opening. "
-            "This measures the opening only. First place was common in a cross-year pilot. "
-            "Use the edits as suggestions and verify them against the full paper.",
-            *(edits[:3] or ["No specific edit returned."]),
-        ]
-    elif rank.get("clarity_source"):
-        yield "Writing clarity", ["Dossier only. A direct opening comparison was unavailable for this cohort."]
     for review in payload.get("technical_reviews", []):
         questions = {c["charge_id"]: c["challenge"] for c in review["charges"]}
         answers = [

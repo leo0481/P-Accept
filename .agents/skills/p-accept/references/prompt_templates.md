@@ -24,7 +24,7 @@ All $K+1$ anonymized skeletons are cryptographically shuffled $M=3$ times with f
 - **Physical Fork Separation:** Independent Value (`novelty`), Credibility (`methodology`, `experiments`, `clarity`, `veto_resistance`), and Overall (`overall`) system prompts isolate channels via read-then-fork KV caching without numeric scores (`has_rel_scores=False`).
 - **Novelty-Weighted Plackett-Luce & Hodge Diagnostics:** Aggregates complete rankings using Hunter's MM with `V41_PL_DIM_WEIGHTS` (`novelty: 0.34`, `overall: 0.22`, `methodology: 0.17`, `experiments: 0.13`, `clarity: 0.08`, `veto_resistance: 0.06`), and computes discrete Helmholtz/Hodge gradient, curl (3-cycle), and harmonic energy diagnostics (`hodge_decompose`).
 
-The clarity comparison uses the same shuffled IDs and includes each paper’s blinded opening when all are available. Its prompt and excerpt digest are separate from the five other rankings. Only candidate feedback enters the report.
+The clarity ranking compares the anonymized Stage A dossiers for exposition, precision of claims and assumptions, and completeness of technical details.
 
 ### Stage C / Candidate verification
 
@@ -32,4 +32,4 @@ C1 raises technical challenges against the candidate. C2 sees the neutral claims
 
 ## 3. Stage D / OpenReview calibration
 
-The production score uses listwise features `r_overall`, `r_V`, `u_vh_harm`, `r_experiments` and `pl_margin`. Neither clarity feedback nor desk-check flags enter the default probability. The six-axis profile still includes veto resistance from Stage B. C2 can affect the severity shown in the positioning verdict.
+The production score uses listwise features `r_overall`, `r_V`, `u_vh_harm`, `r_experiments` and `pl_margin`. Desk-check flags do not affect the probability. The six-axis profile still includes veto resistance from Stage B. C2 can affect the severity shown in the positioning verdict.

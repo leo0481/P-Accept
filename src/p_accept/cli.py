@@ -104,7 +104,6 @@ from p_accept.ranking import (
     DirectPairwiseResult,
     aggregate_rank_results,
     compute_symmetric_borda,
-    clarity_opening,
     run_comparative_ranking,
     run_candidate_verification,
 )
@@ -542,7 +541,6 @@ def _run_single_model_stages(
         independent_dims=independent_dims,
         active_dims=active_dims,
         dim_perm_limits=dim_perm_limits,
-        clarity_openings={pid: clarity_opening(txt) for pid, txt, _ in all_jobs},
     )
     return cand_dossier, ref_dossiers, rank_res
 

@@ -112,8 +112,6 @@ This local check needs no model or reference papers. It detects possible problem
 
 `evaluate` runs the check automatically. ACL defaults to long. Add `--paper-type short` for ACL short papers or `--paper-type other` for tracks outside the covered calls. Add `--strict-desk` to stop on high-risk findings before model calls. A page maximum no longer creates a minimum.
 
-The existing clarity ranking now reads up to 4,000 characters of each blinded opening and suggests specific edits. It falls back to the dossiers if an opening is unavailable. Treat the rank as a comparison within this group. It does not certify the quality of the entire manuscript.
-
 ### Check your figures
 
 ```bash
@@ -140,10 +138,6 @@ Kinetix ranked second for novelty but closer to fifth for experiments. The [revi
 | [Context Language Models · PDF](examples/example_report_CLM_ICLR2027.pdf) | ICLR | 86.9% | Strong Accept |
 | [RPU · PDF](examples/example_report_RPU_vs_ISCA2025.pdf) | ISCA | 17.7% | Borderline Reject |
 
-> **Short drafts**
->
-> When a main-text page limit is available, this branch automatically assigns **Reject (0.5%)** to PDFs more than two pages short of that limit. For an eight-page limit, five pages trigger the rule and six pass it. A `PAGE LIMIT REJECT` report contains no scientific review or novelty score.
-
 ## Choose a token mode
 
 **Save is the default.** All three modes evaluate novelty, methodology, experiments, clarity, potential reasons for rejection, and overall contribution.
@@ -164,6 +158,8 @@ Ask your agent to use **Min** for a first look or add `--token-mode standard` fo
 2. **Blind the review.** The program removes identifying cues, checks for remaining identifiers, and shuffles the papers. The evaluator reviews the supplied material without web search.
 3. **Rank and challenge.** Reviewers rank blinded papers. A separate challenge and evidence check covers the candidate. The six-axis profile retains veto resistance. The default probability uses listwise rankings.
 4. **Estimate acceptance.** P-Accept combines the comparisons with historical review data and the venue's acceptance rate. The report includes an uncertainty interval.
+
+For **clarity**, P-Accept compares its summaries of the anonymous papers. It looks at how precisely each paper states its claims, assumptions and methods. We don’t yet know how closely this rank matches readers’ judgments of the writing.
 
 ### Choosing a reference pool for ICML 2027
 
@@ -190,7 +186,7 @@ The comparison papers change with the field. The novelty prompt is shared across
 
 ## How reliable is it?
 
-The historical results below predate the removal of pairwise judging and the opening-based clarity comparison.
+The historical results below predate the removal of pairwise judging (C3).
 
 In the opening figure, the left panel shows GPT-6.2-Sol estimates for 60 ICLR papers. Each dot in the middle is one of those papers, ranked by both Sol and Astra. The right panel compares direct GPT-6.2-Sol scores with the P-Accept ensemble on the same 45 accepted architecture papers. The chart below averages the two evaluators’ estimates for the 60 ICLR papers.
 

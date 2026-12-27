@@ -8,9 +8,6 @@ import pytest
 from p_accept import cli
 from p_accept.desk import inspect_submission
 from p_accept.revision_notes import append_pdf_notes
-from p_accept.ranking import (
-    _render_v41_aspect_prefix, _validate_stage_b_fork_payload, clarity_opening,
-)
 
 LIMITS = "Limitations\nResults cover one setting."
 IMPACT = "Impact Statement\nPossible privacy harms are discussed."
@@ -83,10 +80,16 @@ def test_wrong_size_metadata_and_private_data(tmp_path):
     assert {"paper_size", "metadata"} <= issues
     assert "Private Name" not in json.dumps(d)
     assert "Anonymous submission" not in json.dumps(d)
-    append_pdf_notes({"desk_check": d, "ranking": {"clarity_source": "opening", "clarity_feedback": ["Repair transition."]}}, path)
+    # Old experimental reports may still contain suggestions from the opening comparison.
+    append_pdf_notes({
+        "desk_check": d,
+        "technical_reviews": [{"charges": [], "resolutions": []}],
+        "ranking": {"clarity_source": "opening", "clarity_feedback": ["Repair transition."]},
+    }, path)
     with pymupdf.open(path) as doc:
         notes = "".join(p.get_text() for p in doc)
-        assert "Repair transition" in notes and "Desk check" in notes and "Policy sources" in notes
+        assert "Technical checks" in notes and "Desk check" in notes and "Policy sources" in notes
+        assert "Repair transition" not in notes and "Writing clarity" not in notes
 
 
 def test_wrong_track_or_year(tmp_path):
@@ -118,41 +121,8 @@ def test_text_and_empty_page_uncertainty(tmp_path):
     assert "risk" not in result["counts"] and result["main_pages"] is None
 
 
-def test_openings_bound_and_remap():
-    text = "# [Paper_72]\n## Title\nSecret\n## Abstract\nSee Paper_07.\n## Main Body\nBody.\n## Technical Appendix\nExtra."
-    assert clarity_opening(text) == "See [redacted].\n\nBody."
-    assert len(clarity_opening(text.replace("Body.", "Z"*5000))) == 4000
-    assert not clarity_opening("Raw title and names.")
-
-    class Dossier:
-        def __init__(self, key):
-            self.paper_key = key
-
-        def render_for_comparison(self, aid, aspect):
-            return f"{aid} {aspect}"
-
-    ids = ["Paper_01", "Paper_02"]
-    openings = {"first": "Apple", "second": "Orange"}
-    spec = dict(anon_ids=ids, cohort_ordered_dossiers=[Dossier("second"), Dossier("first")], clarity_openings=openings)
-    before = _render_v41_aspect_prefix(spec, "novelty", 2)
-    prompt, sha = _render_v41_aspect_prefix(spec, "clarity", 2)
-    assert prompt.index("Orange") < prompt.index("Paper_02 clarity") < prompt.index("Apple")
-    openings["first"] = "Pear"
-    assert _render_v41_aspect_prefix(spec, "clarity", 2)[1] != sha
-    assert before == _render_v41_aspect_prefix(spec, "novelty", 2)
-    openings["second"] = ""
-    assert "Pear" not in _render_v41_aspect_prefix(spec, "clarity", 2)[0]
-    with pytest.raises(ValueError, match="clarity edit"):
-        _validate_stage_b_fork_payload({"ranking": ids, "clarity_feedback": {ids[0]: "Only one."}}, "clarity", ids)
-
-
 def test_early_exempt_heading_cannot_hide_results(tmp_path):
     path = fixture(tmp_path / "submission.pdf", "ICML", 8, IMPACT+"\n9 Results\nMore results.\n"+AI+"\n"+REF)
     d = inspect_submission(path, "ICML", 2027)
     assert d["main_pages"] == 9
     assert {c["rule"]: c["status"] for c in d["checks"]}["length"] == "risk"
-
-
-def test_redactions_and_unsafe_evidence_do_not_qualify():
-    for body in ("Paper_24", "[REDACTED]", "[UNOBSERVABLE]", "Visit https://github.com/name/project"):
-        assert not clarity_opening(f"## Abstract\n{body}\n## Main Body\n")

@@ -1,5 +1,7 @@
 # Stage 1 experiment · ICLR 2027
 
+> **Archived trial.** The revised runs below tested both removing C3 and comparing original openings. The current workflow keeps C3 disabled and uses the earlier dossier-based clarity ranking. Cost and accuracy figures below describe the trial. Agreement with human readers on writing clarity remains unverified.
+
 **Decision for review.** Keep this as a development trial. Removing C3 lowers the visible token estimate substantially. We cannot rule out worse predictions. Treat opening edits as writing suggestions and review desk findings by hand.
 
 [Visual report, standalone HTML](stage1-review.html) · [Aggregate data](summary.json) · [Desk policies and instructions](../../docs/submission-checks.md)
