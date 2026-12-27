@@ -20,9 +20,11 @@ from p_accept.autopipeline.gates import run_measured_figure_audit
 from p_accept.autopipeline.p_accept_loop import parse_p_accept_report
 from p_accept.autopipeline.state import (
     CODE_SUFFIXES,
+    ReceiptContext,
     atomic_write_json,
     load_state,
     pipeline_dir,
+    render_manifest_path,
     sha256_directory,
     sha256_file,
     sign_reviewer_receipt,
@@ -70,11 +72,14 @@ def _write_json(path: Path, payload: dict[str, Any]) -> str:
     return str(path)
 
 
-def _signed_receipt(work_dir: Path, receipt_id: str) -> dict[str, Any]:
-    return sign_reviewer_receipt(
+def _sign_review(work_dir: Path, payload: dict[str, Any], *, stage: str, task_id: str, receipt_id: str) -> dict[str, Any]:
+    receipt = sign_reviewer_receipt(
         work_dir,
         {"model": "gpt-6.3-astra", "provider": "openai", "status": "ok", "receipt_id": receipt_id},
+        payload=payload,
+        context=ReceiptContext(stage, "e2e_nonce", task_id),
     )
+    return {**payload, "reviewer_receipt": receipt}
 
 
 def _write_synthetic_pdf(target: Path, tag: str) -> Path:
@@ -130,9 +135,14 @@ def _submit_gpu(work_dir: Path, pkt: dict[str, Any], chunk: _SyntheticChunk) -> 
 def _write_s5_audits(work_dir: Path, pkt: dict[str, Any], *, claim_fail: bool) -> dict[str, str]:
     pdf_sha = sha256_file(work_dir / "paper" / "main.pdf")
     res_sha = sha256_directory(work_dir / "results", suffixes=(".json", ".jsonl", ".csv", ".tsv"))
-    manifest = json.loads((pipeline_dir(work_dir) / "render_cache" / "render_manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads(render_manifest_path(work_dir).read_text(encoding="utf-8"))
     by_id = {t["task_id"]: t for t in pkt["tasks"]}
     assert "paper/main.pdf" not in by_id["visual_audit"]["input_allowlist"]
+    assert all("render_manifest.json" not in entry for entry in by_id["visual_audit"]["input_allowlist"])
+    audited_pages = [
+        {**page, "page_summary": f"Page {idx} renders cleanly with legible layout."}
+        for idx, page in enumerate(manifest["rendered_pages"], start=1)
+    ]
     return {
         "claim_audit": _write_json(
             Path(by_id["claim_audit"]["output_path"]),
@@ -142,7 +152,7 @@ def _write_s5_audits(work_dir: Path, pkt: dict[str, Any], *, claim_fail: bool) -
         "proof_audit": _write_json(Path(by_id["proof_audit"]["output_path"]), {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha}),
         "visual_audit": _write_json(
             Path(by_id["visual_audit"]["output_path"]),
-            {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": manifest["rendered_pages"], "blocking_issues": []},
+            {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": audited_pages, "blocking_issues": []},
         ),
     }
 
@@ -161,7 +171,7 @@ def _run_synthetic_s1_to_s6(work_dir: Path) -> list[str]:
     _submit(work_dir, pkt, {"idea_synth": _write_json(Path(pkt["tasks"][0]["output_path"]), {"ideas": ["idea_a", "idea_b"]})})
     rc, _, pkt = _advance(work_dir)
     assert rc == 3 and pkt and pkt["stage"] == "S1_IDEA_REVIEW"
-    _submit(work_dir, pkt, {"idea_review_1": _write_json(Path(pkt["tasks"][0]["output_path"]), {"idea_id": "idea_a", "verdict": "proceed", "score": 8.0, "rationale": "Solid hypothesis.", "reviewer_receipt": _signed_receipt(work_dir, "s1_r")})})
+    _submit(work_dir, pkt, {"idea_review_1": _write_json(Path(pkt["tasks"][0]["output_path"]), _sign_review(work_dir, {"idea_id": "idea_a", "verdict": "proceed", "score": 8.0, "rationale": "Solid hypothesis."}, stage="S1_IDEA_REVIEW", task_id="idea_review_1", receipt_id="s1_r"))})
     events.append("S1_PASS")
 
     # S2: G2a blocks buggy src -> reroutes to S2_CODE_PREP -> clean pass -> G2b partial -> resume pass
@@ -192,7 +202,7 @@ def _run_synthetic_s1_to_s6(work_dir: Path) -> list[str]:
     rc, _, pkt = _advance(work_dir)
     assert rc == 3 and pkt and pkt["stage"] == "S3_AUTO_REVIEW"
     bad_ablation = [{"name": f"m{i}", "polarity": -1, "is_primary": (i == 0), "full_mean": 0.80, "ablated_mean": 0.74} for i in range(5)]
-    _submit(work_dir, pkt, {"post_exp_review": _write_json(Path(pkt["tasks"][0]["output_path"]), {"score": 6.5, "verdict": "almost", "weaknesses": ["aux_mod_a hurts"], "reviewer_receipt": _signed_receipt(work_dir, "s3_v"), "ablation_audit": [{"component": "aux_mod_a", "disposition": "kept", "metrics": bad_ablation}]})})
+    _submit(work_dir, pkt, {"post_exp_review": _write_json(Path(pkt["tasks"][0]["output_path"]), _sign_review(work_dir, {"score": 6.5, "verdict": "almost", "weaknesses": ["aux_mod_a hurts"], "ablation_audit": [{"component": "aux_mod_a", "disposition": "kept", "metrics": bad_ablation}]}, stage="S3_AUTO_REVIEW", task_id="post_exp_review", receipt_id="s3_v"))})
     rc, _, pkt = _advance(work_dir)
     assert rc == 3 and pkt and pkt["stage"] == "S2_CODE_PREP"
     events.append("G3_VETO_REROUTED")
@@ -207,7 +217,7 @@ def _run_synthetic_s1_to_s6(work_dir: Path) -> list[str]:
     _submit_gpu(work_dir, pkt, _SyntheticChunk("run_v3", 0.74, "completed"))
     rc, _, pkt = _advance(work_dir)
     assert rc == 3 and pkt and pkt["stage"] == "S3_AUTO_REVIEW"
-    _submit(work_dir, pkt, {"post_exp_review": _write_json(Path(pkt["tasks"][0]["output_path"]), {"score": 7.5, "verdict": "ready", "weaknesses": [], "reviewer_receipt": _signed_receipt(work_dir, "s3_ok"), "ablation_audit": [{"component": "aux_mod_a", "disposition": "removed_and_rerun", "metrics": bad_ablation}]})})
+    _submit(work_dir, pkt, {"post_exp_review": _write_json(Path(pkt["tasks"][0]["output_path"]), _sign_review(work_dir, {"score": 7.5, "verdict": "ready", "weaknesses": [], "ablation_audit": [{"component": "aux_mod_a", "disposition": "removed_and_rerun", "metrics": bad_ablation}]}, stage="S3_AUTO_REVIEW", task_id="post_exp_review", receipt_id="s3_ok"))})
     rc, _, pkt = _advance(work_dir)
     assert rc == 3 and pkt and pkt["stage"] == "S3_NARRATIVE"
     _submit(work_dir, pkt, {"narrative_synth": _write_json(Path(pkt["tasks"][0]["output_path"]), {"status": "ok"})})

@@ -39,6 +39,29 @@ def _ok_receipt(model: str = "gpt-6.3-astra", provider: str = "openai") -> dict[
     return {"model": model, "provider": provider, "status": "ok", "receipt_id": "rcpt_001"}
 
 
+def _sign_artifact(
+    root: Path,
+    payload: dict[str, Any],
+    *,
+    stage: str = "S1_IDEA_REVIEW",
+    task_id: str = "t1",
+    provider: str = "openai",
+) -> dict[str, Any]:
+    receipt = state_mod.sign_reviewer_receipt(
+        root,
+        {"model": "gpt-6.3-astra", "provider": provider, "status": "ok", "receipt_id": f"rcpt_{task_id}"},
+        payload=payload,
+        context=state_mod.ReceiptContext(stage, "nonce_001", task_id),
+    )
+    return {**payload, "reviewer_receipt": receipt}
+
+
+def _write_render_manifest(root: Path, pdf_sha: str, pages: list[dict[str, str]]) -> Path:
+    manifest_file = state_mod.render_manifest_path(root)
+    state_mod.atomic_write_json(manifest_file, {"pdf_sha256": pdf_sha, "dpi": 300, "rendered_pages": pages})
+    return manifest_file
+
+
 def _make_pdf(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with pymupdf.open() as doc:
@@ -50,14 +73,21 @@ def _make_pdf(path: Path) -> Path:
 
 def test_role_skill_resolution_read_only_and_capabilities() -> None:
     lit_skills = wave_builder.resolve_role_skills("lit-scout")
-    assert lit_skills and all(Path(p).is_file() for p in lit_skills)
+    assert lit_skills and len(lit_skills) <= 2 and all(Path(p).is_file() for p in lit_skills)
     p_accept_skills = wave_builder.resolve_role_skills("p-accept-reviser")
-    assert any(Path(p).parts[-2:] == ("p-accept", "SKILL.md") for p in p_accept_skills)
+    assert p_accept_skills and all(Path(p).parts[-2] != "p-accept" for p in p_accept_skills)
     aris_sub = wave_builder.resolve_role_skills("claim-auditor")
     assert any("research-pipeline" in p and "paper-claim-audit" in p for p in aris_sub)
+    for role, binding in wave_builder.ROLE_BINDINGS.items():
+        assert len(binding["skills"]) <= 2, f"{role} exceeds 2 primary skills"
+        resolved = wave_builder.resolve_role_skills(role)
+        names = [Path(p).parent.name for p in resolved]
+        assert len(names) == len(set(names)), f"duplicate resolved skill for {role}: {names}"
     assert wave_builder.ROLE_BINDINGS["lit-scout"]["capabilities"]["web_search"] is True
     assert wave_builder.ROLE_BINDINGS["visual-pdf-auditor"]["capabilities"]["vision"] is True
     assert wave_builder.ROLE_BINDINGS["idea-reviewer"]["capabilities"]["cross_family"] is True
+    assert wave_builder.STAGE_SPECS["S2_CODE_PREP"].role == "code-implementer"
+    assert wave_builder.STAGE_SPECS["S2_GPU_EXEC"].role == "gpu-runner"
 
 
 def test_root_cli_delegates_autopipeline_subcommand(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -129,7 +159,7 @@ def test_g1_blocks_timeout_and_passes_genuine_receipt(tmp_path: Path) -> None:
     bad_rev = _write_json(tmp_path / "bad_rev.json", {"idea_id": "i1", "verdict": "proceed", "score": 8.0, "rationale": "ok", "reviewer_receipt": {"model": "gpt-6.3-astra", "provider": "openai", "status": "timeout", "receipt_id": "t1"}})
     st["stage_artifacts"] = {"S1_LIT_SCOUT": [lit], "S1_IDEA_REVIEW": [bad_rev]}
     assert gates.evaluate_g1_idea(tmp_path, st).code == "G1_BLOCKED"
-    good_rev = _write_json(tmp_path / "good_rev.json", {"idea_id": "i1", "verdict": "proceed", "score": 8.0, "rationale": "solid", "reviewer_receipt": _ok_receipt()})
+    good_rev = _write_json(tmp_path / "good_rev.json", _sign_artifact(tmp_path, {"idea_id": "i1", "verdict": "proceed", "score": 8.0, "rationale": "solid"}))
     st["stage_artifacts"]["S1_IDEA_REVIEW"] = [good_rev]
     assert gates.evaluate_g1_idea(tmp_path, st).passed
 
@@ -154,10 +184,10 @@ def test_g2a_g2b_and_measured_figure_audit(tmp_path: Path) -> None:
 def test_g3_negative_ablation_veto_and_pruned_resolution(tmp_path: Path) -> None:
     st = state_mod.init_state(tmp_path, topic="g3")
     metrics = [{"name": f"m{i}", "polarity": -1, "is_primary": (i == 0), "full_mean": 0.55, "ablated_mean": 0.52} for i in range(5)]
-    rev = _write_json(tmp_path / "review.json", {"score": 7.5, "verdict": "ready", "weaknesses": [], "reviewer_receipt": _ok_receipt(), "ablation_audit": [{"component": "aux_regularizer", "disposition": "kept", "metrics": metrics}]})
+    rev = _write_json(tmp_path / "review.json", _sign_artifact(tmp_path, {"score": 7.5, "verdict": "ready", "weaknesses": [], "ablation_audit": [{"component": "aux_regularizer", "disposition": "kept", "metrics": metrics}]}, stage="S3_AUTO_REVIEW"))
     st["stage_artifacts"]["S3_AUTO_REVIEW"] = [rev]
     assert gates.evaluate_g3_review_veto(tmp_path, st).code == "VETO_NEGATIVE_ABLATION"
-    _write_json(tmp_path / "review.json", {"score": 7.5, "verdict": "ready", "weaknesses": [], "reviewer_receipt": _ok_receipt(), "ablation_audit": [{"component": "aux_regularizer", "disposition": "removed_and_rerun", "metrics": metrics}]})
+    _write_json(tmp_path / "review.json", _sign_artifact(tmp_path, {"score": 7.5, "verdict": "ready", "weaknesses": [], "ablation_audit": [{"component": "aux_regularizer", "disposition": "removed_and_rerun", "metrics": metrics}]}, stage="S3_AUTO_REVIEW"))
     assert not gates.evaluate_g3_review_veto(tmp_path, st).passed
     st["pruned_components"] = ["aux_regularizer"]
     assert gates.evaluate_g3_review_veto(tmp_path, st).passed
@@ -181,11 +211,12 @@ def test_g4c_macro_ban_and_g5_soundness_ratchet(tmp_path: Path) -> None:
     png = cache_dir / "page-001.png"
     png.write_bytes(b"PNG")
     png_sha = state_mod.sha256_file(png)
+    _write_render_manifest(tmp_path, pdf_sha, [{"png_path": str(png), "sha256": png_sha}])
     st["stage_artifacts"]["S5_PARALLEL_AUDITS_MAP"] = {
         "claim_audit": _write_json(tmp_path / "c.json", {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha}),
         "citation_audit": _write_json(tmp_path / "ci.json", {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha}),
         "proof_audit": _write_json(tmp_path / "p.json", {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha}),
-        "visual_audit": _write_json(tmp_path / "v.json", {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": [{"png_path": str(png), "sha256": png_sha}], "blocking_issues": []}),
+        "visual_audit": _write_json(tmp_path / "v.json", {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": [{"png_path": str(png), "sha256": png_sha, "page_summary": "Page 1 title and abstract layout legible."}], "blocking_issues": []}),
     }
     g5_ok = gates.evaluate_g5_submission_audits(tmp_path, st)
     assert g5_ok.passed
@@ -426,7 +457,7 @@ def test_wave_builder_injects_all_seven_operational_contracts(tmp_path: Path) ->
         "S4_SECTIONS_CORE": ("sec_method", ("figure_manifest.json", "Hard Macro Ban (G4c)", "\\def")),
         "S4_SECTIONS_FRAMING": ("sec_intro", ("*.interface.json", "Hard Macro Ban (G4c)", "\\newcommand")),
         "S4_COHESION_COMPILE": ("cohesion_compile", ("Hard Macro Ban (G4c)", "paper/macros.tex")),
-        "S5_PARALLEL_AUDITS": ("visual_audit", ("300-DPI PNGs", "render_manifest.json", "NO raw `paper/main.pdf`")),
+        "S5_PARALLEL_AUDITS": ("visual_audit", ("300-DPI PNGs", "page_summary", "target_sha256", "NO raw `paper/main.pdf`")),
         "S6_P_ACCEPT_EVAL": ("p_accept_eval", ("parse-p-accept", "soundness monotonicity", "peak snapshot rollback")),
     }
     for stage_id, (task_id, needles) in expectations.items():
@@ -438,3 +469,244 @@ def test_wave_builder_injects_all_seven_operational_contracts(tmp_path: Path) ->
         if stage_id == "S5_PARALLEL_AUDITS":
             claim_prompt = Path(by_id["claim_audit"]["prompt_path"]).read_text(encoding="utf-8")
             assert "target_sha256" in claim_prompt and "results_sha256" in claim_prompt
+            assert all("render_manifest.json" not in entry for entry in by_id["visual_audit"]["input_allowlist"])
+
+
+def test_skill_dedup_model_tier_precedence_and_flash_allowlist(tmp_path: Path) -> None:
+    repo_skill = tmp_path / ".agents" / "skills" / "paper-polish"
+    global_skill = tmp_path / "global" / "paper-polish"
+    aris_skill = tmp_path / "global" / "research-pipeline" / "sub-skills" / "paper-polish"
+    for directory in (repo_skill, global_skill, aris_skill):
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+    resolved = wave_builder.resolve_role_skills("cohesion-compiler", repo_root=tmp_path, global_skills_root=tmp_path / "global")
+    assert resolved == [str(repo_skill / "SKILL.md")]
+
+    flash_roles = {r for r, b in wave_builder.ROLE_BINDINGS.items() if b["model_tier"] == "flash"}
+    assert flash_roles == {"lit-scout", "gpu-runner"}
+    for keep_inherit in ("code-implementer", "citation-auditor", "cohesion-compiler"):
+        assert wave_builder.ROLE_BINDINGS[keep_inherit]["model_tier"] == "inherit"
+
+    assert agy_driver.resolve_task_model_tier({"role": "lit-scout", "model_tier": "flash"}, {"model": "inherit"}) == "flash"
+    assert agy_driver.resolve_task_model_tier({"role": "lit-scout", "model_tier": "flash"}, {"model": "auto"}) == "flash"
+    assert agy_driver.resolve_task_model_tier({"role": "lit-scout", "model_tier": "flash"}, {"model": "pro"}) == "pro"
+    assert agy_driver.resolve_task_model_tier({"role": "lit-scout", "model_tier": "flash"}, {"model": "pro", "model_overrides": {"*": "flash_lite"}}) == "flash_lite"
+    assert agy_driver.resolve_task_model_tier({"role": "lit-scout", "model_tier": "flash"}, {"model": "pro", "model_overrides": {"*": "flash_lite", "lit-scout": "inherit"}}) == "inherit"
+
+
+def test_g2b_code_error_abort_reroutes_to_code_prep(tmp_path: Path) -> None:
+    st = state_mod.init_state(tmp_path, topic="abort", venue="ICLR")
+    abort = _write_json(tmp_path / "abort.json", {
+        "chunk_id": "c1", "status": "code_error_abort", "seeds": [42], "metrics": {},
+        "checkpoint_paths": [], "code_bundle_sha256": "c1", "eval_harness_sha256": "e1",
+    })
+    st["current_stage"] = "S2_GPU_EXEC"
+    st["locks"] = {"code_bundle_sha256": "c1", "eval_harness_sha256": "e1"}
+    st["stage_artifacts"]["S2_GPU_EXEC"] = [abort]
+    state_mod.save_state(tmp_path, st)
+    outcome = pipeline_cli.apply_stage_gate_transition(tmp_path, state_mod.load_state(tmp_path), "S2_GPU_EXEC")
+    assert not outcome["passed"] and state_mod.load_state(tmp_path)["current_stage"] == "S2_CODE_PREP"
+
+
+def test_unsigned_receipt_payload_swap_and_same_family_checks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    st = state_mod.init_state(tmp_path, topic="sec", venue="ICLR")
+    assert st["locks"]["require_signed_receipts"] is True
+    assert st["locks"]["allow_provisional_same_family"] is False
+    lit = _write_json(tmp_path / "lit.json", {"lens": "sota", "cards": [{"title": "T", "source_url": "https://x", "year": "2026", "key_finding": "F"}]})
+    unsigned = _write_json(tmp_path / "unsigned.json", {"idea_id": "i1", "verdict": "proceed", "score": 8.0, "rationale": "forged", "reviewer_receipt": _ok_receipt()})
+    st["stage_artifacts"] = {"S1_LIT_SCOUT": [lit], "S1_IDEA_REVIEW": [unsigned]}
+    assert gates.evaluate_g1_idea(tmp_path, st).code == "G1_BLOCKED"
+
+    # Payload-swap attack: reuse HMAC from a low-scoring rejection on a fabricated ready/8.5 review.
+    rejected = _sign_artifact(tmp_path, {"score": 3.0, "verdict": "not ready", "weaknesses": ["broken"], "ablation_audit": []}, stage="S3_AUTO_REVIEW")
+    swapped = {**rejected, "score": 8.5, "verdict": "ready"}
+    swapped_path = _write_json(tmp_path / "swapped.json", swapped)
+    st["stage_artifacts"]["S3_AUTO_REVIEW"] = [swapped_path]
+    res = gates.evaluate_g3_review_veto(tmp_path, st)
+    assert not res.passed and res.code == "G3_BLOCKED"
+
+    # Same-family inversion blocked until audited allow-provisional enables it.
+    st["host_family"] = "openai"
+    valid_s3 = _sign_artifact(tmp_path, {"score": 8.0, "verdict": "ready", "weaknesses": [], "ablation_audit": []}, stage="S3_AUTO_REVIEW")
+    st["stage_artifacts"]["S3_AUTO_REVIEW"] = [_write_json(tmp_path / "valid_s3.json", valid_s3)]
+    assert not gates.evaluate_g3_review_veto(tmp_path, st).passed
+    state_mod.save_state(tmp_path, st)
+    assert pipeline_cli.main(["allow-provisional", "--run-dir", str(tmp_path), "--reason", "offline host"]) == 0
+    capsys.readouterr()
+    st_after = state_mod.load_state(tmp_path)
+    assert not gates.evaluate_g3_review_veto(tmp_path, st_after).passed  # receipt lacks provisional_same_family flag
+    prov_receipt = state_mod.sign_reviewer_receipt(
+        tmp_path,
+        {"model": "gpt-6.3-astra", "provider": "openai", "status": "ok", "receipt_id": "prov_1", "provisional_same_family": True},
+        payload={"score": 8.0, "verdict": "ready", "weaknesses": [], "ablation_audit": []},
+        context=state_mod.ReceiptContext("S3_AUTO_REVIEW", "nonce_001", "t1"),
+    )
+    st_after["stage_artifacts"]["S3_AUTO_REVIEW"] = [_write_json(tmp_path / "prov_s3.json", {"score": 8.0, "verdict": "ready", "weaknesses": [], "ablation_audit": [], "reviewer_receipt": prov_receipt})]
+    assert gates.evaluate_g3_review_veto(tmp_path, st_after).passed
+
+
+def test_wave_signature_binds_cross_family_capability(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    st = state_mod.init_state(tmp_path, topic="cf_tamper", venue="ICLR")
+    tasks_path, packet = wave_builder.build_wave_packet(tmp_path, st, "S1_IDEA_REVIEW")
+    st["active_wave"] = {"stage": "S1_IDEA_REVIEW", "wave_nonce": packet["wave_nonce"], "tasks_path": str(tasks_path)}
+    state_mod.save_state(tmp_path, st)
+    flipped = json.loads(tasks_path.read_text(encoding="utf-8"))
+    flipped["tasks"][0]["capabilities"]["cross_family"] = False
+    bad_tasks = tmp_path / "flipped_tasks.json"
+    bad_tasks.write_text(json.dumps(flipped), encoding="utf-8")
+    resp = tmp_path / "resp.json"
+    resp.write_text("{}", encoding="utf-8")
+    assert pipeline_cli.main(["submit-subagent-results", "--run-dir", str(tmp_path), "--tasks", str(bad_tasks), "--responses", str(resp)]) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "TAMPER_REJECTED"
+
+
+def test_agy_driver_dispatches_cross_family_without_agent_fn(tmp_path: Path) -> None:
+    st = state_mod.init_state(tmp_path, topic="cf_dispatch", venue="ICLR")
+    tasks_path, packet = wave_builder.build_wave_packet(tmp_path, st, "S1_IDEA_REVIEW")
+    agent_calls: list[str] = []
+    runner_calls: list[str] = []
+
+    def fake_runner(run_dir: Path, task: dict[str, Any], wave_ctx: codex_chunker.CrossFamilyWaveContext) -> str:
+        runner_calls.append(f"{wave_ctx.stage}:{task['task_id']}")
+        return codex_chunker.write_signed_review(
+            run_dir,
+            task,
+            {"idea_id": "i1", "verdict": "proceed", "score": 7.5, "rationale": "ok", "reviewer_receipt": _ok_receipt()},
+            state_mod.ReceiptContext(wave_ctx.stage, wave_ctx.wave_nonce, str(task["task_id"])),
+        )
+
+    async def forbidden_agent(prompt: str, **kwargs: Any) -> dict[str, str]:
+        agent_calls.append(prompt)
+        return {}
+
+    step = {"n": 0}
+
+    async def fake_cli(cmd: list[str], cwd: Path) -> tuple[int, str, str]:
+        if "advance" in cmd:
+            step["n"] += 1
+            return (3, json.dumps({"tasks_path": str(tasks_path)}), "") if step["n"] == 1 else (0, "{}", "")
+        return 0, "{}", ""
+
+    cb = agy_driver.WorkflowCallbacks(
+        agent_fn=forbidden_agent, phase_fn=lambda _: None, log_fn=lambda _: None, cli_runner=fake_cli, cross_family_runner=fake_runner
+    )
+    res = asyncio.run(agy_driver.run_research_pipeline_workflow({"run_dir": str(tmp_path)}, cb))
+    assert res["status"] == "completed" and agent_calls == [] and runner_calls == ["S1_IDEA_REVIEW:idea_review_1"]
+    written = json.loads(Path(packet["tasks"][0]["output_path"]).read_text(encoding="utf-8"))
+    assert state_mod.verify_reviewer_receipt(tmp_path, written["reviewer_receipt"], payload=written)
+
+
+def test_codex_review_tasks_signs_payload_bound_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert pipeline_cli.main(["init", "--run-dir", str(tmp_path), "--topic", "cx", "--host-family", "Google"]) == 0
+    init_out = json.loads(capsys.readouterr().out)
+    assert init_out["host_family"] == "google" and isinstance(init_out["codex_available"], bool)
+    st = state_mod.load_state(tmp_path)
+    tasks_path, packet = wave_builder.build_wave_packet(tmp_path, st, "S1_IDEA_REVIEW")
+    prompt_text = Path(packet["tasks"][0]["prompt_path"]).read_text(encoding="utf-8")
+    assert '"verdict": "proceed|proceed_with_caution|abandon"' in prompt_text
+    assert packet["tasks"][0]["model_tier"] == "inherit"
+    st["active_wave"] = {"stage": "S1_IDEA_REVIEW", "wave_nonce": packet["wave_nonce"], "tasks_path": str(tasks_path)}
+    state_mod.save_state(tmp_path, st)
+    reply = 'model: gpt-6.3-astra\n{"idea_id": "i1", "verdict": "proceed", "score": 7.0, "rationale": "novel"}'
+    monkeypatch.setattr(codex_chunker.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=reply, stderr=""))
+    out_file = tmp_path / "codex_resp.json"
+    assert pipeline_cli.main(["codex-review", "--run-dir", str(tmp_path), "--tasks", str(tasks_path), "--out", str(out_file)]) == 0
+    capsys.readouterr()
+    written = json.loads(Path(packet["tasks"][0]["output_path"]).read_text(encoding="utf-8"))
+    receipt = written["reviewer_receipt"]
+    assert receipt["stage"] == "S1_IDEA_REVIEW" and receipt["wave_nonce"] == packet["wave_nonce"]
+    assert state_mod.verify_reviewer_receipt(tmp_path, receipt, payload=written)
+    assert not state_mod.verify_reviewer_receipt(tmp_path, receipt, payload={**written, "score": 9.9})
+    assert pipeline_cli.main(["submit-subagent-results", "--run-dir", str(tmp_path), "--tasks", str(tasks_path), "--responses", str(out_file)]) == 0
+
+
+def test_agy_driver_provisional_fallback_requires_explicit_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    st = state_mod.init_state(tmp_path, topic="prov", venue="ICLR")
+    st["host_family"] = "openai"
+    state_mod.save_state(tmp_path, st)
+    tasks_path, packet = wave_builder.build_wave_packet(tmp_path, st, "S3_AUTO_REVIEW")
+    monkeypatch.setattr(agy_driver, "codex_available", lambda: False)
+    out_path = Path(packet["tasks"][0]["output_path"])
+
+    async def worker(prompt: str, **kwargs: Any) -> dict[str, str]:
+        out_path.write_text(json.dumps({"score": 7.0, "verdict": "ready", "weaknesses": [], "ablation_audit": []}), encoding="utf-8")
+        return {"status": "ok", "output_path": str(out_path)}
+
+    cb = agy_driver.WorkflowCallbacks(agent_fn=worker, phase_fn=lambda _: None, log_fn=lambda _: None)
+    with pytest.raises(codex_chunker.CrossFamilyReviewError):
+        asyncio.run(agy_driver._execute_wave(packet, cb, {"run_dir": str(tmp_path)}))
+    state_mod.enable_provisional_same_family(tmp_path, state_mod.load_state(tmp_path), "no codex on host")
+    result = asyncio.run(agy_driver._execute_wave(packet, cb, {"run_dir": str(tmp_path)}))
+    written = json.loads(Path(result["post_exp_review"]).read_text(encoding="utf-8"))
+    assert written["reviewer_receipt"]["provisional_same_family"] is True
+    assert written["reviewer_receipt"]["provider"] == "openai"
+    st_after = state_mod.load_state(tmp_path)
+    st_after["stage_artifacts"]["S3_AUTO_REVIEW"] = [str(out_path)]
+    assert gates.evaluate_g3_review_veto(tmp_path, st_after).passed
+
+
+def test_g5_visual_full_page_coverage_and_path_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    st = state_mod.init_state(tmp_path, topic="vis", venue="ICLR")
+    paper_dir = tmp_path / "paper"
+    cache_dir = state_mod.render_cache_dir(tmp_path)
+    paper_dir.mkdir()
+    cache_dir.mkdir(parents=True)
+    pdf = paper_dir / "main.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n")
+    pdf_sha = state_mod.sha256_file(pdf)
+    pages: list[dict[str, str]] = []
+    for idx in range(1, 4):
+        png = cache_dir / f"page-{idx:03d}.png"
+        png.write_bytes(f"PNG-{idx}".encode("ascii"))
+        pages.append({"png_path": str(png), "sha256": state_mod.sha256_file(png)})
+    summary = "Clear layout with legible axes and no clipping."
+    common_audit = _write_json(tmp_path / "ok.json", {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha})
+    vis_path = tmp_path / "vis.json"
+    st["stage_artifacts"]["S5_PARALLEL_AUDITS_MAP"] = {
+        "claim_audit": common_audit, "citation_audit": common_audit, "proof_audit": common_audit, "visual_audit": str(vis_path)
+    }
+
+    # Missing render_manifest.json fails closed.
+    _write_json(vis_path, {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": [{**p, "page_summary": summary} for p in pages], "blocking_issues": []})
+    assert gates.evaluate_g5_submission_audits(tmp_path, st).code == "G5_BLOCKED"
+
+    # Stale manifest pdf_sha256 fails closed.
+    _write_render_manifest(tmp_path, "stale_sha", pages)
+    assert gates.evaluate_g5_submission_audits(tmp_path, st).code == "G5_BLOCKED"
+
+    _write_render_manifest(tmp_path, pdf_sha, pages)
+    # 1-of-3 pages fails.
+    _write_json(vis_path, {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": [{**pages[0], "page_summary": summary}], "blocking_issues": []})
+    assert "skipped 2" in " ".join(gates.evaluate_g5_submission_audits(tmp_path, st).reasons)
+
+    # Duplicate page-001 x3 fails.
+    _write_json(vis_path, {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": [{**pages[0], "page_summary": summary} for _ in range(3)], "blocking_issues": []})
+    assert "duplicate" in " ".join(gates.evaluate_g5_submission_audits(tmp_path, st).reasons)
+
+    # Short page_summary fails schema.
+    _write_json(vis_path, {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": [{**p, "page_summary": "looks ok"} for p in pages], "blocking_issues": []})
+    assert not gates.evaluate_g5_submission_audits(tmp_path, st).passed
+
+    # Relative path resolved against project_root works even when cwd differs + extra in-root PNG allowed.
+    extra = cache_dir / "fig_crop.png"
+    extra.write_bytes(b"EXTRA")
+    other_cwd = tmp_path / "other_cwd"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+    rel_entries = [{"png_path": f".aris/pipeline/render_cache/page-{idx:03d}.png", "sha256": pages[idx - 1]["sha256"], "page_summary": summary} for idx in range(1, 4)]
+    rel_entries.append({"png_path": ".aris/pipeline/render_cache/fig_crop.png", "sha256": state_mod.sha256_file(extra), "page_summary": summary})
+    _write_json(vis_path, {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": rel_entries, "blocking_issues": []})
+    assert gates.evaluate_g5_submission_audits(tmp_path, st).passed
+
+    # Outside-project_root PNG rejected.
+    outside = tmp_path.parent / f"{tmp_path.name}_outside.png"
+    outside.write_bytes(b"OUTSIDE")
+    try:
+        bad_entries = [{**p, "page_summary": summary} for p in pages]
+        bad_entries.append({"png_path": str(outside), "sha256": state_mod.sha256_file(outside), "page_summary": summary})
+        _write_json(vis_path, {"verdict": "PASS", "issues": [], "target_sha256": pdf_sha, "dpi": 300, "rendered_pages": bad_entries, "blocking_issues": []})
+        assert "outside project root" in " ".join(gates.evaluate_g5_submission_audits(tmp_path, st).reasons)
+    finally:
+        outside.unlink(missing_ok=True)

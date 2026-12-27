@@ -20,11 +20,17 @@ No files outside this repository are ever modified.
 ## Core Loop (All Hosts)
 
 ```bash
-# 1. Initialize per-run state & HMAC key under .aris/pipeline/
-p-accept autopipeline init --run-dir <DIR> --topic "<TOPIC>" --venue ICLR
+# 1. Initialize per-run state & HMAC key under .aris/pipeline/ (reports codex_available preflight)
+p-accept autopipeline init --run-dir <DIR> --topic "<TOPIC>" --venue ICLR --host-family google
 
 # 2. Export next isolated wave (exit 3) or pass gate / complete (exit 0)
 p-accept autopipeline advance --run-dir <DIR>
+
+# 2b. Non-AGY hosts: execute cross-family wave tasks directly via Codex CLI with payload-bound HMAC receipts
+p-accept autopipeline codex-review --run-dir <DIR> --tasks <DIR>/.aris/pipeline/tasks.json
+
+# 2c. Only if codex CLI is unavailable or host_family matches provider (audited in state_ledger.jsonl)
+p-accept autopipeline allow-provisional --run-dir <DIR> --reason "<WHY>"
 
 # 3. Validate & commit worker outputs (HMAC + schema checked)
 p-accept autopipeline submit-subagent-results --run-dir <DIR> --tasks <TASKS_JSON> --responses <RESPONSES_JSON>
@@ -40,7 +46,8 @@ Exit codes: `0` ok/completed, `1` infra error, `2` gate blocked / halt for human
 
 ## Host Execution Modes
 
-- **Antigravity (`run_workflow`)**: Run `.agents/skills/autopipeline/scripts/agy_workflow.py` with `Args={"run_dir": "<DIR>", "venue": "ICLR", "concurrency": 3}`. It delegates Stage 6 (`S6_P_ACCEPT_EVAL`) directly to `p-accept`'s `host_subagent_workflow.py`.
+- **Antigravity (`run_workflow`)**: Run `.agents/skills/autopipeline/scripts/agy_workflow.py` with `Args={"run_dir": "<DIR>", "venue": "ICLR", "concurrency": 3}`. It delegates Stage 6 (`S6_P_ACCEPT_EVAL`) directly to `p-accept`'s `host_subagent_workflow.py`, routes `cross_family` tasks straight to `codex exec` (no wrapper subagent), and resolves worker tiers as `model_overrides[role]` > `model_overrides["*"]` > explicit `model` (ignored when `auto`/`inherit`) > task `model_tier`.
+- **Cross-family receipts**: every `IdeaCritiqueV1`/`AutoReviewV1` receipt is HMAC-bound to its payload SHA-256 + wave (`stage`, `wave_nonce`, `task_id`); editing `score`/`verdict`/`ablation_audit` invalidates it. `G1`/`G3` reject unsigned receipts and `provider == host_family` unless `allow-provisional` is set and the receipt carries `provisional_same_family=true`.
 - **Headless CLI**: `p-accept autopipeline advance --run-dir <DIR> --executor codex-cli` (or `claude-cli`). Routes headless outputs through the identical HMAC and schema boundary.
 - **Claude Code / Codex CLI / Cursor**: Call `p-accept autopipeline advance` and dispatch each task in `.aris/pipeline/tasks.json` to an isolated subagent reading ONLY `input_allowlist`.
 - **P-Accept v4.2 GUI Workbench**: Open the **AutoPipeline** tab (`p-accept gui --open`) to inspect runs, 15-stage progress chips, gate receipts, repair tickets, P-Accept round history, ledger tail, initialize/advance/prune, hand off `paper/main.pdf` straight into Stage 6 Evaluate, and ingest completed GUI reports back into Gate `G6`.
@@ -57,26 +64,29 @@ Exit codes: `0` ok/completed, `1` infra error, `2` gate blocked / halt for human
 - Keep orchestrator context `<100k-150k` tokens and send **0 raw images** into the orchestrator thread.
 - Every worker runs in isolation with only its stage `input_allowlist` and disk-staged prompt (`prompts/<stage>/<task_id>.txt`).
 
-## 16-Role to Read-Only Skill Routing Table
+## 17-Role to Slim Read-Only Skill & Model-Tier Routing Table
 
-| Role | Bound Skills (read-only resolution) | Capabilities |
-|---|---|---|
-| `lit-scout` | `deep-research`, `research-lit`, `arxiv`, `semantic-scholar`, `openalex` | `web_search=true` |
-| `idea-architect` | `idea-creator`, `research-refine`, `experiment-plan` | local only |
-| `idea-reviewer` | `novelty-check`, `research-review` | `cross_family=true` |
-| `pre-gpu-auditor` | `experiment-audit`, `clean-code-guard` | local only |
-| `gpu-runner` | `experiment-bridge`, `colab-operator`, `ssh-win-lab` | `bash=true` |
-| `post-exp-reviewer` | `auto-review-loop`, `result-to-claim` | `cross_family=true` |
-| `thesis-architect` | `tech-paper-template`, `paper-plan`, `bestpaper-writing`, `anti-defensive-writing` | local only |
-| `figure-designer` | `figure-designer`, `scientific-visualization`, `paper-figure`, `figgenie-paper-diagram` | `bash=true` |
-| `section-writer-core` | `paper-writer`, `proof-writer`, `paper-write` | local only |
-| `section-writer-framing` | `intro-drafter`, `paper-writer`, `anti-defensive-writing` | local only |
-| `cohesion-compiler` | `paper-polish`, `avoid-ai-writing`, `latex-local-build`, `paper-compile` | `bash=true` |
-| `claim-auditor` | `paper-claim-audit` | local only |
-| `citation-auditor` | `citation-audit`, `citation-checker` | `web_search=true` |
-| `proof-checker` | `proof-checker` | local only |
-| `visual-pdf-auditor` | `scientific-visualization`, `pre-submission-reviewer` | `vision=true` |
-| `p-accept-reviser` | `p-accept`, `paper-polish`, `anti-defensive-writing` | local only |
+Primary skills (`<= 2` per role, deduplicated `repo_local > standalone > bundled`) load unconditionally; reference skills stay unread unless needed for a specific tool/API. Only mechanical high-volume roles (`lit-scout`, `gpu-runner`) default to `model_tier=flash`; coding, synthesis, writing, polish, and all four `G5` auditors default to `inherit`.
+
+| Role | Primary Skills | Reference Skills | `model_tier` | Capabilities |
+|---|---|---|---|---|
+| `lit-scout` | `deep-research` | `arxiv`, `semantic-scholar`, `openalex` | `flash` | `web_search=true` |
+| `idea-architect` | `idea-creator`, `experiment-plan` | `research-refine` | `inherit` | local only |
+| `idea-reviewer` | `novelty-check` | — | `inherit` | `cross_family=true` |
+| `code-implementer` | `experiment-bridge`, `clean-code-guard` | — | `inherit` | `bash=true` |
+| `pre-gpu-auditor` | `experiment-audit`, `clean-code-guard` | — | `inherit` | local only |
+| `gpu-runner` | `colab-operator`, `ssh-win-lab` | `experiment-bridge` | `flash` | `bash=true` |
+| `post-exp-reviewer` | `result-to-claim` | `auto-review-loop` | `inherit` | `cross_family=true` |
+| `thesis-architect` | `tech-paper-template`, `anti-defensive-writing` | `paper-plan`, `bestpaper-writing` | `inherit` | local only |
+| `figure-designer` | `figure-designer`, `scientific-visualization` | `paper-figure`, `figgenie-paper-diagram` | `inherit` | `bash=true` |
+| `section-writer-core` | `paper-writer` | `proof-writer` | `inherit` | local only |
+| `section-writer-framing` | `intro-drafter`, `anti-defensive-writing` | — | `inherit` | local only |
+| `cohesion-compiler` | `paper-polish`, `latex-local-build` | `avoid-ai-writing` | `inherit` | `bash=true` |
+| `claim-auditor` | `paper-claim-audit` | — | `inherit` | local only |
+| `citation-auditor` | `citation-audit` | — | `inherit` | `web_search=true` |
+| `proof-checker` | `proof-checker` | — | `inherit` | local only |
+| `visual-pdf-auditor` | `scientific-visualization`, `pre-submission-reviewer` | — | `inherit` | `vision=true` |
+| `p-accept-reviser` | `paper-polish`, `anti-defensive-writing` | — | `inherit` | local only |
 
 ## Validated Operational Contracts (Injected by `wave_builder.py`)
 
@@ -88,4 +98,4 @@ All 7 contracts are owned inside this repository (`src/p_accept/autopipeline/wav
 4. **Quantitative Negative-Ablation Veto (`S3_AUTO_REVIEW` / `G3`)**: Prose-blind fresh cross-family reviewer reading only raw `results/` + `src/`. If `n_degraded >= ceil(M/2)` or primary metric is non-improving, `G3` emits `VETO_NEGATIVE_ABLATION` (prose cannot override). Prune via `p-accept autopipeline prune-component` at `S2_CODE_PREP` and rerun matched seeds.
 5. **Thesis & Macro Lock (`S4_THESIS_LOCK` / `G4a`)**: Freeze `THESIS_LOCK.json` (pruned components quarantined out of `core_thesis`/`contributions`, `evidence_refs` verified) + `paper/macros.tex` + `PAPER_ACCEPTANCE_CONTRACT.md` before figures or drafting.
 6. **Chunked Per-Section Contract & Hard Macro Ban (`S4_SECTIONS_CORE`, `S4_SECTIONS_FRAMING`, `S4_COHESION_COMPILE` / `G4c`)**: Core writers read `THESIS_LOCK.json` + `paper/macros.tex` + `figure_manifest.json` + `results/`; framing writers read only `THESIS_LOCK.json` + `paper/macros.tex` + `paper/sections/*.interface.json`. `G4c` forbids local `\newcommand`/`\renewcommand`/`\providecommand`/`\def`/`\edef`/`\gdef`/`\xdef`/`\let` in `paper/sections/*.tex`.
-7. **Isolated 300-DPI Visual Audit & Dual-SHA Claim Audit (`S5_PARALLEL_AUDITS` / `G5`)**: `visual_audit` reads only 300-DPI PNGs in `.aris/pipeline/render_cache/` + `render_manifest.json` (0 raw images to orchestrator, no raw `paper/main.pdf` shortcut). `claim_audit` binds both `target_sha256` and `results_sha256`. Failed `G5` reroutes to `S4_COHESION_COMPILE` with `repair_ticket.json` (`audit_fix > 2 -> HALT_FOR_HUMAN`).
+7. **Isolated 300-DPI Full-Page Visual Audit & Dual-SHA Claim Audit (`S5_PARALLEL_AUDITS` / `G5`)**: `render_manifest.json` lives outside `render_cache/` at `.aris/pipeline/render_manifest.json`. `visual_audit` reads only 300-DPI PNGs in `.aris/pipeline/render_cache/` (0 raw images to orchestrator, no manifest hash-copy shortcut, no raw `paper/main.pdf`). Every rendered page must appear once with a matching on-disk SHA-256 and a concrete `page_summary` (`>= 15` chars). `claim_audit` binds both `target_sha256` and `results_sha256`. Failed `G5` reroutes to `S4_COHESION_COMPILE` with `repair_ticket.json` (`audit_fix > 2 -> HALT_FOR_HUMAN`).
