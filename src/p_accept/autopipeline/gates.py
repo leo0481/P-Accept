@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -10,7 +11,15 @@ from typing import Any
 
 from .p_accept_loop import check_soundness_monotonicity, evaluate_p_accept_round
 from .schemas import SchemaValidationError, validate_json_file
-from .state import CODE_SUFFIXES, sha256_directory, sha256_file, verify_reviewer_receipt
+from .state import (
+    CODE_SUFFIXES,
+    UNKNOWN_HOST_FAMILY,
+    render_cache_dir,
+    render_manifest_path,
+    sha256_directory,
+    sha256_file,
+    verify_reviewer_receipt,
+)
 
 
 _LOCAL_MACRO_RE = re.compile(r"\\(?:re)?newcommand\b|\\providecommand\b|\\(?:e|g|x)?def\b|\\let\b")
@@ -81,6 +90,11 @@ def _load_artifact(project_root: Path, rel_or_abs: str, schema_name: str) -> dic
     return validate_json_file(resolved, schema_name)
 
 
+def _is_allowed_provisional(state: dict[str, Any], receipt: dict[str, Any]) -> bool:
+    allowed = (state.get("locks") or {}).get("allow_provisional_same_family") is True
+    return allowed and receipt.get("provisional_same_family") is True
+
+
 def _receipt_is_ok(project_root: Path, state: dict[str, Any], payload: dict[str, Any]) -> tuple[bool, str]:
     receipt = payload.get("reviewer_receipt") or {}
     if receipt.get("status") != "ok":
@@ -88,9 +102,11 @@ def _receipt_is_ok(project_root: Path, state: dict[str, Any], payload: dict[str,
     provider = str(receipt.get("provider") or "").lower()
     if provider not in _GENUINE_CROSS_FAMILY_PROVIDERS:
         return False, f"unrecognized cross-family provider {provider!r}"
-    require_signed = bool((state.get("locks") or {}).get("require_signed_receipts", False))
-    if ("receipt_hmac" in receipt or require_signed) and not verify_reviewer_receipt(project_root, receipt):
-        return False, "invalid or missing reviewer receipt_hmac"
+    if not verify_reviewer_receipt(project_root, receipt, payload=payload):
+        return False, "invalid or missing payload-bound reviewer receipt_hmac"
+    host_family = str(state.get("host_family") or UNKNOWN_HOST_FAMILY).lower()
+    if provider == host_family and not _is_allowed_provisional(state, receipt):
+        return False, f"same-family review: provider {provider!r} equals host_family (run `allow-provisional` to accept)"
     return True, ""
 
 
@@ -180,30 +196,38 @@ def _check_disk_code_lock(project_root: Path, state: dict[str, Any]) -> list[str
     return [] if actual_disk == expected_disk else ["on-disk src/ SHA-256 drifted from G2a disk_code_bundle_sha256 lock"]
 
 
+def _summary_code_issues(path: str, summary: dict[str, Any], locks: dict[str, Any]) -> list[str]:
+    issues = [f"{path}: chunk aborted on a code error (code_error_abort)"] if summary["status"] == "code_error_abort" else []
+    for lock_key in ("code_bundle_sha256", "eval_harness_sha256"):
+        if locks.get(lock_key) and summary[lock_key] != locks[lock_key]:
+            issues.append(f"{path}: {lock_key} drift vs G2a lock")
+    return issues
+
+
 def evaluate_g2b_exp_complete(project_root: Path, state: dict[str, Any]) -> GateResult:
-    """G2b: Require finite metrics, matched seeds across chunks, and intact code/eval digests."""
+    """G2b: Require finite metrics, matched seeds, intact digests; code errors/drift reroute to S2_CODE_PREP."""
     paths = list((state.get("stage_artifacts") or {}).get("S2_GPU_EXEC") or [])
     if not paths:
         return _fail("G2B_BLOCKED", ["missing S2_GPU_EXEC ExpRunSummaryV1 artifact(s)"], "run_S2_GPU_EXEC")
     locks = state.get("locks") or {}
-    reasons = _check_disk_code_lock(project_root, state)
+    code_issues = _check_disk_code_lock(project_root, state)
+    run_issues: list[str] = []
     seed_sets: list[tuple[int, ...]] = []
     for path in paths:
         try:
             summary = _load_artifact(project_root, path, "ExpRunSummaryV1")
         except SchemaValidationError as exc:
-            reasons.append(f"invalid ExpRunSummaryV1 ({path}): {exc}")
+            run_issues.append(f"invalid ExpRunSummaryV1 ({path}): {exc}")
             continue
-        if summary["status"] != "completed":
-            reasons.append(f"{path}: chunk status is {summary['status']}")
+        code_issues.extend(_summary_code_issues(path, summary, locks))
+        if summary["status"] in ("partial", "failed"):
+            run_issues.append(f"{path}: chunk status is {summary['status']}")
         seed_sets.append(tuple(sorted(summary["seeds"])))
-        if locks.get("code_bundle_sha256") and summary["code_bundle_sha256"] != locks["code_bundle_sha256"]:
-            reasons.append(f"{path}: code_bundle_sha256 drift vs G2a lock")
-        if locks.get("eval_harness_sha256") and summary["eval_harness_sha256"] != locks["eval_harness_sha256"]:
-            reasons.append(f"{path}: eval_harness_sha256 drift vs G2a lock")
     if len(set(seed_sets)) > 1:
-        reasons.append(f"mismatched seeds across experiment chunks: {seed_sets}")
-    return _fail("G2B_BLOCKED", reasons, "re_run_S2_GPU_EXEC") if reasons else _ok("G2B_PASS", "enter_S3_AUTO_REVIEW")
+        run_issues.append(f"mismatched seeds across experiment chunks: {seed_sets}")
+    if code_issues:
+        return _fail("G2B_BLOCKED", [*code_issues, *run_issues], "fix_S2_CODE_PREP")
+    return _fail("G2B_BLOCKED", run_issues, "re_run_S2_GPU_EXEC") if run_issues else _ok("G2B_PASS", "enter_S3_AUTO_REVIEW")
 
 
 def _evaluate_ablation_metric(metric: dict[str, Any]) -> tuple[bool, str | None]:
@@ -362,15 +386,63 @@ def evaluate_g4c_compile(project_root: Path, state: dict[str, Any]) -> GateResul
     return _fail("G4C_BLOCKED", reasons, "fix_tex_and_recompile_S4_COHESION_COMPILE") if reasons else _ok("G4C_PASS", "enter_S5_PARALLEL_AUDITS")
 
 
-def _verify_visual_png_digests(project_root: Path, payload: dict[str, Any]) -> list[str]:
-    issues: list[str] = []
+def _resolve_png_path(project_root: Path, raw_path: str) -> Path:
+    """Anchor relative paths at project_root (bare filenames fall back to render_cache/), then resolve symlinks."""
+    raw = Path(raw_path)
+    if raw.is_absolute():
+        return raw.resolve()
+    candidate = project_root / raw
+    if not candidate.is_file() and len(raw.parts) == 1:
+        candidate = render_cache_dir(project_root) / raw
+    return candidate.resolve()
+
+
+def _load_manifest_pairs(project_root: Path, current_pdf_sha: str) -> tuple[set[tuple[Path, str]], list[str]]:
+    manifest_file = render_manifest_path(project_root)
+    if not manifest_file.is_file():
+        return set(), [f"missing render manifest {manifest_file.name} (re-run S5 rendering)"]
+    try:
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return set(), [f"invalid render manifest: {exc}"]
+    if not isinstance(manifest, dict) or manifest.get("pdf_sha256") != current_pdf_sha:
+        return set(), ["stale render manifest: pdf_sha256 does not match current paper/main.pdf"]
+    pages = manifest.get("rendered_pages")
+    if not isinstance(pages, list) or len(pages) < 1:
+        return set(), ["render manifest lists no rendered pages"]
+    if not all(isinstance(p, dict) and isinstance(p.get("png_path"), str) and isinstance(p.get("sha256"), str) for p in pages):
+        return set(), ["render manifest has malformed rendered_pages entries"]
+    return {(_resolve_png_path(project_root, p["png_path"]), p["sha256"]) for p in pages}, []
+
+
+def _audited_page_issue(project_root: Path, page: dict[str, Any], resolved: Path) -> str | None:
+    if not resolved.is_relative_to(project_root.resolve()):
+        return f"rendered PNG outside project root: {page['png_path']}"
+    if not resolved.is_file():
+        return f"missing rendered PNG {page['png_path']}"
+    if sha256_file(resolved) != page["sha256"]:
+        return f"rendered PNG sha256 mismatch for {page['png_path']}"
+    return None
+
+
+def _verify_visual_png_digests(project_root: Path, payload: dict[str, Any], current_pdf_sha: str) -> list[str]:
+    expected_pairs, issues = _load_manifest_pairs(project_root, current_pdf_sha)
+    audited_pairs: set[tuple[Path, str]] = set()
+    seen: set[Path] = set()
     for page in payload["rendered_pages"]:
-        raw = Path(page["png_path"])
-        resolved = raw if raw.is_absolute() else (project_root / raw)
-        if not resolved.is_file():
-            issues.append(f"missing rendered PNG {page['png_path']}")
-        elif sha256_file(resolved) != page["sha256"]:
-            issues.append(f"rendered PNG sha256 mismatch for {page['png_path']}")
+        resolved = _resolve_png_path(project_root, page["png_path"])
+        if resolved in seen:
+            issues.append(f"duplicate rendered PNG entry: {page['png_path']}")
+            continue
+        seen.add(resolved)
+        issue = _audited_page_issue(project_root, page, resolved)
+        if issue is not None:
+            issues.append(issue)
+        else:
+            audited_pairs.add((resolved, page["sha256"]))
+    missing = sorted(path.name for path, _ in expected_pairs - audited_pairs)
+    if missing:
+        issues.append(f"visual audit skipped {len(missing)} rendered page(s): {', '.join(missing)}")
     if payload["blocking_issues"]:
         issues.append(f"visual audit reported {len(payload['blocking_issues'])} blocking issue(s)")
     return issues
@@ -395,7 +467,7 @@ def _audit_one_artifact(
     if payload["verdict"] in ("FAIL", "BLOCKED", "ERROR"):
         issues.append(f"{key}: blocking verdict {payload['verdict']}")
     if schema_name == "VisualAuditV1":
-        issues.extend(_verify_visual_png_digests(project_root, payload))
+        issues.extend(_verify_visual_png_digests(project_root, payload, current_pdf_sha))
     if schema_name == "ClaimAuditV1":
         tracked_results = (state.get("artifact_digests") or {}).get("results")
         if (project_root / "results").is_dir() and tracked_results and payload.get("results_sha256") != tracked_results:

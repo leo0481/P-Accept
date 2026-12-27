@@ -3,17 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib.util
 import json
 import os
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
+from .codex_chunker import (
+    DEFAULT_MODEL,
+    DEFAULT_TIMEOUT_S,
+    CodexChunkConfig,
+    CrossFamilyReviewError,
+    CrossFamilyWaveContext,
+    codex_available,
+    execute_cross_family_wave_task,
+    write_signed_review,
+)
 from .p_accept_loop import parse_p_accept_report
 from .schemas import SchemaValidationError, validate_json_file
-from .state import load_state
+from .state import ReceiptContext, UNKNOWN_HOST_FAMILY, load_state
 
 
 DISK_ACK_SCHEMA: dict[str, Any] = {
@@ -35,6 +47,7 @@ class WorkflowCallbacks:
     log_fn: Callable[[str], Any]
     cli_runner: Callable[[list[str], Path], Any] | None = None
     p_accept_delegate: Callable[[dict[str, Any]], Any] | None = None
+    cross_family_runner: Callable[[Path, dict[str, Any], CrossFamilyWaveContext], Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,8 @@ class WaveRuntime:
     stop_state: dict[str, Any]
     callbacks: WorkflowCallbacks
     cfg: dict[str, Any]
+    run_dir: Path
+    packet: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -197,7 +212,41 @@ def _build_worker_prompt(task: dict[str, Any], retry_error: str | None) -> str:
     )
 
 
-async def _attempt_task_once(task: dict[str, Any], runtime: WaveRuntime, retry_error: str | None) -> str:
+def resolve_task_model_tier(task: dict[str, Any], cfg: dict[str, Any]) -> str:
+    """Resolve worker model tier: role override > wildcard > explicit cfg['model'] > task['model_tier']."""
+    overrides = cfg.get("model_overrides") or {}
+    role = str(task.get("role") or "")
+    if isinstance(overrides, dict):
+        if overrides.get(role):
+            return str(overrides[role])
+        if overrides.get("*"):
+            return str(overrides["*"])
+    explicit = cfg.get("model")
+    if explicit not in (None, "", "auto", "inherit"):
+        return str(explicit)
+    return str(task.get("model_tier") or "inherit")
+
+
+def _is_cross_family_task(task: dict[str, Any]) -> bool:
+    return (task.get("capabilities") or {}).get("cross_family") is True
+
+
+def _provisional_provider(run_dir: Path) -> str:
+    """Return the host family stamped on provisional receipts; refuse when the lock or family is missing."""
+    state = load_state(run_dir)
+    if (state.get("locks") or {}).get("allow_provisional_same_family") is not True:
+        raise CrossFamilyReviewError("codex CLI unavailable; run `allow-provisional --reason ...` to accept same-family review")
+    family = str(state.get("host_family") or UNKNOWN_HOST_FAMILY).lower()
+    if family == UNKNOWN_HOST_FAMILY:
+        raise CrossFamilyReviewError("provisional same-family review requires `init --host-family <provider>`")
+    return family
+
+
+def _receipt_context(runtime: WaveRuntime, task: dict[str, Any]) -> ReceiptContext:
+    return ReceiptContext(str(runtime.packet["stage"]), str(runtime.packet.get("wave_nonce") or ""), str(task["task_id"]))
+
+
+async def _invoke_worker(task: dict[str, Any], runtime: WaveRuntime, retry_error: str | None) -> Path:
     tid = str(task["task_id"])
     output_path = Path(str(task["output_path"]))
     timeout_s = max(1, int(runtime.cfg.get("timeout_s", 480)))
@@ -208,12 +257,17 @@ async def _attempt_task_once(task: dict[str, Any], runtime: WaveRuntime, retry_e
             schema=DISK_ACK_SCHEMA,
             role=f"{task['role']} {tid}",
             type_name=str(runtime.cfg.get("agent_type", "self")),
-            model=str(runtime.cfg.get("model", "inherit")),
+            model=resolve_task_model_tier(task, runtime.cfg),
         ),
         timeout=timeout_s,
     )
     if not output_path.is_file():
         raise ValueError(f"missing disk output at {output_path}")
+    return output_path
+
+
+async def _attempt_task_once(task: dict[str, Any], runtime: WaveRuntime, retry_error: str | None) -> str:
+    output_path = await _invoke_worker(task, runtime, retry_error)
     if task.get("schema"):
         validate_json_file(output_path, str(task["schema"]))
     else:
@@ -221,7 +275,28 @@ async def _attempt_task_once(task: dict[str, Any], runtime: WaveRuntime, retry_e
     return str(output_path)
 
 
-async def _run_single_task(task: dict[str, Any], runtime: WaveRuntime) -> tuple[str, str]:
+async def _attempt_provisional_once(
+    task: dict[str, Any], runtime: WaveRuntime, retry_error: str | None, *, provider: str
+) -> str:
+    output_path = await _invoke_worker(task, runtime, retry_error)
+    review = json.loads(output_path.read_text(encoding="utf-8"))
+    if not isinstance(review, dict):
+        raise ValueError(f"provisional review at {output_path} is not a JSON object")
+    receipt = {
+        "model": resolve_task_model_tier(task, runtime.cfg),
+        "provider": provider,
+        "status": "ok",
+        "receipt_id": f"provisional_{uuid.uuid4().hex[:12]}",
+        "provisional_same_family": True,
+    }
+    return write_signed_review(runtime.run_dir, task, {**review, "reviewer_receipt": receipt}, _receipt_context(runtime, task))
+
+
+async def _run_single_task(
+    task: dict[str, Any],
+    runtime: WaveRuntime,
+    attempt_fn: Callable[..., Awaitable[str]] = _attempt_task_once,
+) -> tuple[str, str]:
     tid = str(task["task_id"])
     output_path = Path(str(task["output_path"]))
     max_retries = max(0, int(runtime.cfg.get("max_retries", 1)))
@@ -231,7 +306,7 @@ async def _run_single_task(task: dict[str, Any], runtime: WaveRuntime) -> tuple[
             if runtime.stop_state["halted"]:
                 raise RuntimeError(f"Aborted due to quota/rate limit: {runtime.stop_state['reason']}")
             try:
-                return tid, await _attempt_task_once(task, runtime, last_err)
+                return tid, await attempt_fn(task, runtime, last_err)
             except (OSError, ValueError, RuntimeError, SchemaValidationError, asyncio.TimeoutError) as exc:
                 output_path.unlink(missing_ok=True)
                 if _is_quota_error(exc):
@@ -243,6 +318,25 @@ async def _run_single_task(task: dict[str, Any], runtime: WaveRuntime) -> tuple[
                     raise RuntimeError(f"Task {tid} failed after {attempt} attempt(s): {last_err}") from exc
                 runtime.callbacks.log_fn(f"Retry {attempt}/{max_retries} for {tid}: {last_err}")
     raise RuntimeError(f"Unreachable retry loop exit for {tid}")
+
+
+async def _dispatch_cross_family_task(task: dict[str, Any], runtime: WaveRuntime) -> tuple[str, str]:
+    """Run cross-family tasks directly via Codex (no wrapper subagent); provisional fallback only when explicitly allowed."""
+    codex_cfg = CodexChunkConfig(
+        model=str(runtime.cfg.get("codex_model") or DEFAULT_MODEL),
+        timeout_s=int(runtime.cfg.get("codex_timeout_s") or DEFAULT_TIMEOUT_S),
+        cwd=runtime.run_dir,
+    )
+    ctx = _receipt_context(runtime, task)
+    wave_ctx = CrossFamilyWaveContext(ctx.stage, ctx.wave_nonce, codex_cfg)
+    runner = runtime.callbacks.cross_family_runner
+    if runner is None and not codex_available():
+        provider = _provisional_provider(runtime.run_dir)
+        runtime.callbacks.log_fn(f"codex unavailable; provisional same-family review for {ctx.task_id}")
+        return await _run_single_task(task, runtime, functools.partial(_attempt_provisional_once, provider=provider))
+    async with runtime.sem:
+        out_path = await asyncio.to_thread(runner or execute_cross_family_wave_task, runtime.run_dir, task, wave_ctx)
+    return ctx.task_id, str(out_path)
 
 
 async def _execute_wave(
@@ -259,8 +353,14 @@ async def _execute_wave(
         stop_state={"halted": False, "reason": ""},
         callbacks=callbacks,
         cfg=cfg,
+        run_dir=Path(str(cfg.get("run_dir") or ".")).resolve(),
+        packet=packet,
     )
-    results = await asyncio.gather(*[_run_single_task(task, runtime) for task in (packet.get("tasks") or [])])
+    coros = [
+        _dispatch_cross_family_task(task, runtime) if _is_cross_family_task(task) else _run_single_task(task, runtime)
+        for task in (packet.get("tasks") or [])
+    ]
+    results = await asyncio.gather(*coros)
     return {tid: path for tid, path in results}
 
 

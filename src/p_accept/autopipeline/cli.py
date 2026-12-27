@@ -10,7 +10,16 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .codex_chunker import CodexChunkConfig, review_chunks
+from .codex_chunker import (
+    DEFAULT_MODEL,
+    DEFAULT_TIMEOUT_S,
+    CodexChunkConfig,
+    CrossFamilyReviewError,
+    CrossFamilyWaveContext,
+    codex_available,
+    execute_cross_family_wave_task,
+    review_chunks,
+)
 from .gates import GateResult, run_gate, run_measured_figure_audit
 from .p_accept_loop import parse_p_accept_report
 from .schemas import SchemaValidationError, validate_json_file
@@ -20,22 +29,27 @@ from .state import (
     EXIT_INFRA,
     EXIT_OK,
     EXIT_WAVE,
+    UNKNOWN_HOST_FAMILY,
     StateError,
     WaveSignature,
     append_ledger,
     atomic_write_json,
     clear_error_strikes,
+    enable_provisional_same_family,
     init_state,
     invalidate_downstream_receipts,
     load_state,
     pipeline_dir,
     record_error_strike,
+    render_cache_dir,
+    render_manifest_path,
     restore_paper_snapshot,
     save_paper_snapshot,
     save_state,
     sha256_directory,
     sha256_file,
     verify_wave_signature,
+    wave_task_binding,
 )
 from .wave_builder import STAGE_SPECS, build_wave_packet
 
@@ -155,8 +169,8 @@ def _upstream_digest_signature(state: dict[str, Any]) -> str:
     return hashlib.sha256(canonical).hexdigest()[:12]
 
 
-def _is_g2b_code_drift(gate_res: GateResult) -> bool:
-    return any("drift" in reason.lower() for reason in gate_res.reasons)
+def _is_g2b_code_reroute(gate_res: GateResult) -> bool:
+    return gate_res.next_action == "fix_S2_CODE_PREP"
 
 
 def _apply_reroute_target(root: Path, state: dict[str, Any], gate_res: GateResult, stage_id: str) -> bool:
@@ -168,7 +182,7 @@ def _apply_reroute_target(root: Path, state: dict[str, Any], gate_res: GateResul
         state.setdefault("locks", {})["pending_pre_audit_src_sha"] = ""
         state["current_stage"] = "S2_CODE_PREP"
         return False
-    if code == "G2B_BLOCKED" and _is_g2b_code_drift(gate_res):
+    if code == "G2B_BLOCKED" and _is_g2b_code_reroute(gate_res):
         _clear_stage_artifacts(state, ("S2_CODE_PREP", "S2_PRE_GPU_AUDIT", "S2_GPU_EXEC"))
         state.setdefault("locks", {})["pending_pre_audit_src_sha"] = ""
         state["current_stage"] = "S2_CODE_PREP"
@@ -226,8 +240,8 @@ def _ensure_s5_rendered_pages(root: Path) -> None:
     pdf_path = root / "paper" / "main.pdf"
     if not pdf_path.is_file():
         return
-    out_dir = pipeline_dir(root) / "render_cache"
-    manifest_path = out_dir / "render_manifest.json"
+    out_dir = render_cache_dir(root)
+    manifest_path = render_manifest_path(root)
     pdf_sha = sha256_file(pdf_path)
     if manifest_path.is_file():
         try:
@@ -247,6 +261,9 @@ def _ensure_s5_rendered_pages(root: Path) -> None:
 
 
 def _render_pdf_pages_any(pdf_path: Path, out_dir: Path, dpi: int) -> list[dict[str, Any]] | None:
+    # Stale pages from a longer previous PDF would otherwise leak into the manifest's coverage set.
+    for stale_png in out_dir.glob("page-*.png") if out_dir.is_dir() else ():
+        stale_png.unlink()
     if shutil.which("pdftoppm"):
         return _render_with_pdftoppm(pdf_path, out_dir, dpi)
     try:
@@ -255,21 +272,29 @@ def _render_pdf_pages_any(pdf_path: Path, out_dir: Path, dpi: int) -> list[dict[
         return None
 
 
+def _run_headless_task(cli_bin: str, task: dict[str, Any], root: Path, wave_ctx: CrossFamilyWaveContext) -> bool:
+    """Run one task headlessly; cross-family tasks go straight to the signed Codex path."""
+    if (task.get("capabilities") or {}).get("cross_family") is True:
+        execute_cross_family_wave_task(root, task, wave_ctx)
+        return True
+    prompt = Path(str(task["prompt_path"])).read_text(encoding="utf-8")
+    if cli_bin == "codex":
+        cmd = [cli_bin, "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--ephemeral", "-"]
+        proc = subprocess.run(cmd, input=prompt, text=True, cwd=str(root), check=False)
+    else:
+        proc = subprocess.run([cli_bin, "-p", prompt], text=True, cwd=str(root), check=False)
+    return proc.returncode == 0
+
+
 def _run_headless_executor(executor: str, tasks_path: Path, root: Path) -> int:
     cli_bin = "codex" if executor == "codex-cli" else "claude"
     if not shutil.which(cli_bin):
         return _emit({"status": "error", "error": f"Executor CLI {cli_bin!r} not found on PATH."}, EXIT_INFRA)
     packet = json.loads(tasks_path.read_text(encoding="utf-8"))
+    wave_ctx = CrossFamilyWaveContext(str(packet["stage"]), str(packet["wave_nonce"]), CodexChunkConfig(cwd=root))
     responses: dict[str, str] = {}
     for task in packet["tasks"]:
-        prompt = Path(str(task["prompt_path"])).read_text(encoding="utf-8")
-        cmd = (
-            [cli_bin, "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--ephemeral", "-"]
-            if executor == "codex-cli"
-            else [cli_bin, "-p", prompt]
-        )
-        proc = subprocess.run(cmd, input=(prompt if executor == "codex-cli" else None), text=True, cwd=str(root), check=False)
-        if proc.returncode != 0:
+        if not _run_headless_task(cli_bin, task, root, wave_ctx):
             return _emit({"status": "error", "error": f"{cli_bin} failed on task {task['task_id']}"}, EXIT_INFRA)
         responses[str(task["task_id"])] = str(task["output_path"])
     resp_path = pipeline_dir(root) / f"responses_{packet['stage']}_headless.json"
@@ -281,7 +306,34 @@ def _run_headless_executor(executor: str, tasks_path: Path, root: Path) -> int:
 def _cmd_init(args: argparse.Namespace) -> int:
     root = Path(args.run_dir).resolve()
     state = init_state(root, topic=args.topic, venue=args.venue or "", run_id=args.run_id or "")
-    return _emit({"status": "initialized", "run_id": state["run_id"], "stage": state["current_stage"]}, EXIT_OK)
+    host_family = str(args.host_family).strip().lower() or UNKNOWN_HOST_FAMILY
+    allow_prov = bool(args.allow_provisional_same_family)
+    state["host_family"] = host_family
+    if allow_prov:
+        enable_provisional_same_family(root, state, "enabled_at_init")
+    else:
+        save_state(root, state)
+    return _emit(
+        {
+            "status": "initialized",
+            "run_id": state["run_id"],
+            "stage": state["current_stage"],
+            "host_family": host_family,
+            "allow_provisional_same_family": allow_prov,
+            "codex_available": codex_available(),
+        },
+        EXIT_OK,
+    )
+
+
+def _cmd_allow_provisional(args: argparse.Namespace) -> int:
+    root = Path(args.run_dir).resolve()
+    reason = str(args.reason).strip()
+    if not reason:
+        return _emit({"status": "error", "error": "--reason must be non-empty"}, EXIT_BLOCKED)
+    state = load_state(root)
+    enable_provisional_same_family(root, state, reason)
+    return _emit({"status": "enabled", "allow_provisional_same_family": True, "reason": reason}, EXIT_OK)
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
@@ -295,6 +347,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "completed": state["completed_stages"],
             "strikes": state["error_strikes"],
             "locks": state["locks"],
+            "host_family": state.get("host_family", UNKNOWN_HOST_FAMILY),
             "pruned_components": state["pruned_components"],
             "p_accept_history": state["p_accept_history"],
         },
@@ -398,10 +451,7 @@ def _cmd_advance(args: argparse.Namespace) -> int:
 
 def _verify_submission_hmac(root: Path, state: dict[str, Any], tasks_packet: dict[str, Any]) -> bool:
     stage = str(tasks_packet.get("stage") or "")
-    task_bindings = [
-        {"task_id": str(t["task_id"]), "schema": str(t.get("schema") or ""), "output_path": str(t["output_path"])}
-        for t in (tasks_packet.get("tasks") or [])
-    ]
+    task_bindings = [wave_task_binding(t) for t in (tasks_packet.get("tasks") or [])]
     sig = WaveSignature(str(tasks_packet.get("wave_nonce") or ""), str(tasks_packet.get("signature_hex") or ""))
     active = state.get("active_wave") or {}
     return active.get("wave_nonce") == sig.wave_nonce and verify_wave_signature(root, stage, task_bindings, sig)
@@ -475,16 +525,31 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     )
 
 
+def _run_codex_wave_tasks(root: Path, args: argparse.Namespace) -> int:
+    packet = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
+    state = load_state(root)
+    if not _verify_submission_hmac(root, state, packet):
+        return _emit({"status": "TAMPER_REJECTED", "stage": str(packet.get("stage") or "")}, EXIT_BLOCKED)
+    cf_tasks = [t for t in (packet.get("tasks") or []) if (t.get("capabilities") or {}).get("cross_family") is True]
+    if not cf_tasks:
+        return _emit({"status": "error", "error": "no cross_family tasks in tasks.json"}, EXIT_BLOCKED)
+    cfg = CodexChunkConfig(model=args.model, timeout_s=args.timeout_s, cwd=root)
+    wave_ctx = CrossFamilyWaveContext(stage=str(packet["stage"]), wave_nonce=str(packet["wave_nonce"]), config=cfg)
+    outputs = {str(task["task_id"]): execute_cross_family_wave_task(root, task, wave_ctx) for task in cf_tasks}
+    if args.out:
+        atomic_write_json(Path(args.out), outputs)
+    return _emit({"status": "ok", "count": len(outputs), "outputs": outputs}, EXIT_OK)
+
+
 def _cmd_codex_review(args: argparse.Namespace) -> int:
     root = Path(args.run_dir).resolve()
-    has_state = (pipeline_dir(root) / "state.json").is_file()
+    if args.tasks:
+        return _run_codex_wave_tasks(root, args)
+    if not args.items:
+        return _emit({"status": "error", "error": "provide either --tasks or --items"}, EXIT_BLOCKED)
     items = json.loads(Path(args.items).read_text(encoding="utf-8"))
-    cfg = CodexChunkConfig(model=args.model, timeout_s=args.timeout_s, cwd=root, sign_run_dir=(root if has_state else None))
+    cfg = CodexChunkConfig(model=args.model, timeout_s=args.timeout_s, cwd=root)
     results = review_chunks(items, config=cfg)
-    if has_state:
-        state = load_state(root)
-        state.setdefault("locks", {})["require_signed_receipts"] = True
-        save_state(root, state)
     if args.out:
         atomic_write_json(Path(args.out), {"chunks": results})
     all_ok = all(r["status"] == "ok" for r in results)
@@ -532,14 +597,16 @@ def _cmd_render_pdf(args: argparse.Namespace) -> int:
     pdf_path = Path(args.pdf).resolve()
     if not pdf_path.is_file():
         return _emit({"status": "error", "error": f"PDF missing: {pdf_path}"}, EXIT_INFRA)
-    out_dir = Path(args.out_dir).resolve() if args.out_dir else (pipeline_dir(Path(args.run_dir).resolve()) / "render_cache")
+    run_root = Path(args.run_dir).resolve()
+    out_dir = Path(args.out_dir).resolve() if args.out_dir else render_cache_dir(run_root)
     pages = _render_pdf_pages_any(pdf_path, out_dir, args.dpi)
     if pages is None:
         return _emit({"status": "error", "error": "Neither pdftoppm nor pymupdf is installed."}, EXIT_INFRA)
     measured = run_measured_figure_audit(pdf_path)
     manifest = {"pdf": str(pdf_path), "pdf_sha256": sha256_file(pdf_path), "dpi": args.dpi, "rendered_pages": pages, "figure_audit": measured}
-    atomic_write_json(out_dir / "render_manifest.json", manifest)
-    return _emit({"status": "ok", "pages": len(pages), "out_dir": str(out_dir)}, EXIT_OK)
+    manifest_target = (out_dir.parent / "render_manifest.json") if args.out_dir else render_manifest_path(run_root)
+    atomic_write_json(manifest_target, manifest)
+    return _emit({"status": "ok", "pages": len(pages), "out_dir": str(out_dir), "manifest_path": str(manifest_target)}, EXIT_OK)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -550,6 +617,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--topic", required=True)
     p_init.add_argument("--venue", default="")
     p_init.add_argument("--run-id", default="")
+    p_init.add_argument("--host-family", default=UNKNOWN_HOST_FAMILY)
+    p_init.add_argument("--allow-provisional-same-family", action="store_true")
+    p_prov = sub.add_parser("allow-provisional")
+    p_prov.add_argument("--run-dir", default=".")
+    p_prov.add_argument("--reason", required=True)
     sub.add_parser("status").add_argument("--run-dir", default=".")
     p_adv = sub.add_parser("advance")
     p_adv.add_argument("--run-dir", default=".")
@@ -567,10 +639,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument("gate_id")
     p_codex = sub.add_parser("codex-review")
     p_codex.add_argument("--run-dir", default=".")
-    p_codex.add_argument("--items", required=True)
+    p_codex.add_argument("--items", default="")
+    p_codex.add_argument("--tasks", default="")
     p_codex.add_argument("--out", default="")
-    p_codex.add_argument("--model", default="gpt-6.3-astra")
-    p_codex.add_argument("--timeout-s", type=int, default=90)
+    p_codex.add_argument("--model", default=DEFAULT_MODEL)
+    p_codex.add_argument("--timeout-s", type=int, default=DEFAULT_TIMEOUT_S)
     p_pa = sub.add_parser("parse-p-accept")
     p_pa.add_argument("--report", required=True)
     p_pa.add_argument("--round", type=int, default=1)
@@ -587,6 +660,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     dispatch = {
         "init": _cmd_init,
+        "allow-provisional": _cmd_allow_provisional,
         "status": _cmd_status,
         "advance": _cmd_advance,
         "prune-component": _cmd_prune_component,
@@ -598,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     try:
         return dispatch[args.command](args)
-    except (StateError, OSError, json.JSONDecodeError, ValueError, subprocess.CalledProcessError) as exc:
+    except (CrossFamilyReviewError, StateError, OSError, json.JSONDecodeError, ValueError, subprocess.CalledProcessError) as exc:
         return _emit({"status": "error", "error": str(exc)}, EXIT_INFRA)
 
 
