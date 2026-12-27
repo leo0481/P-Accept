@@ -2,6 +2,7 @@
 // Zero untrusted innerHTML: safe DOM construction with textContent exclusively.
 
 import { api, createSession, extractHashToken, getSession, subscribeJobEvents } from "./api.js";
+import { renderAutoPipelineView } from "./autopipeline.js";
 import { getLang, loadSavedLang, setLang, stageLabel, t } from "./i18n.js";
 import { renderInlineRich, renderRichText } from "./rich_text.js";
 import {
@@ -109,6 +110,15 @@ const state = {
   reportPdfLang: "en",
   renderingPdf: false,
   serverDisconnected: false,
+  ap: {
+    runs: [],
+    selectedId: "",
+    selected: null,
+    busy: false,
+    draftDir: "autopipeline_run",
+    draftTopic: "",
+    draftVenue: "ICLR",
+  },
   busy: {
     sampleId: null,
     peers: false,
@@ -383,13 +393,14 @@ function setView(view) {
   if (window.innerWidth <= 860 && state.mobilePane !== "workbench") {
     setMobilePane("workbench");
   }
-  ["configure", "live", "report"].forEach((name) => {
+  ["configure", "live", "report", "autopipeline"].forEach((name) => {
     const tab = document.getElementById(`tab-${name}`);
     const panel = document.getElementById(`view-${name}`);
     const active = name === view;
-    tab.setAttribute("aria-selected", String(active));
-    panel.classList.toggle("hidden", !active);
+    if (tab) tab.setAttribute("aria-selected", String(active));
+    if (panel) panel.classList.toggle("hidden", !active);
   });
+  if (view === "autopipeline") refreshApRuns();
   document.getElementById("progress-ribbon").classList.toggle("hidden", view !== "live");
   if (view === "report" && state.activeReport) {
     state.viewerTab = "report";
@@ -2634,10 +2645,153 @@ function renderBlindViewer(tools, body) {
   ]));
 }
 
+async function refreshApRuns() {
+  state.ap.busy = true;
+  renderAutoPipeline();
+  try {
+    const resp = await api.listApRuns();
+    state.ap.runs = resp.runs || [];
+    if (state.ap.selectedId) {
+      try {
+        state.ap.selected = await api.getApRun(state.ap.selectedId);
+      } catch {
+        state.ap.selected = null;
+        state.ap.selectedId = "";
+      }
+    }
+  } catch (err) {
+    handleActionError(err);
+  } finally {
+    state.ap.busy = false;
+    renderAutoPipeline();
+  }
+}
+
+async function selectApRun(runId) {
+  state.ap.selectedId = runId;
+  state.ap.busy = true;
+  renderAutoPipeline();
+  try {
+    state.ap.selected = await api.getApRun(runId);
+  } catch (err) {
+    handleActionError(err);
+  } finally {
+    state.ap.busy = false;
+    renderAutoPipeline();
+  }
+}
+
+async function initApRun(runDir, topic, venue) {
+  state.ap.busy = true;
+  renderAutoPipeline();
+  try {
+    const created = await api.initApRun({ run_dir: runDir, topic, venue });
+    state.ap.selectedId = created.run_id;
+    state.ap.selected = created;
+    const resp = await api.listApRuns();
+    state.ap.runs = resp.runs || [];
+  } catch (err) {
+    handleActionError(err);
+  } finally {
+    state.ap.busy = false;
+    renderAutoPipeline();
+  }
+}
+
+async function advanceApRun(runId) {
+  state.ap.busy = true;
+  renderAutoPipeline();
+  try {
+    const out = await api.advanceApRun(runId);
+    state.ap.selected = out.run;
+    const resp = await api.listApRuns();
+    state.ap.runs = resp.runs || [];
+  } catch (err) {
+    handleActionError(err);
+  } finally {
+    state.ap.busy = false;
+    renderAutoPipeline();
+  }
+}
+
+async function pruneApComponent(runId, name, reason) {
+  state.ap.busy = true;
+  renderAutoPipeline();
+  try {
+    const out = await api.pruneApComponent(runId, { name, reason });
+    state.ap.selected = out.run;
+  } catch (err) {
+    handleActionError(err);
+  } finally {
+    state.ap.busy = false;
+    renderAutoPipeline();
+  }
+}
+
+async function handoffApRun(runId) {
+  try {
+    const out = await api.handoffApToEval(runId);
+    state.candidate = await api.getFileMeta(out.candidate_id);
+    state.peersResult = null;
+    state.blindPreview = null;
+    if (out.venue) state.form.venue = out.venue;
+    state.viewerTab = "candidate";
+    state.pageNum = 1;
+    showToast(t("apHandedOff"), "ok");
+    setView("configure");
+    runPageCheck();
+  } catch (err) {
+    handleActionError(err);
+  }
+}
+
+async function ingestApActiveReport(runId) {
+  const reportId = state.activeReport?.report_id;
+  if (!reportId) return;
+  state.ap.busy = true;
+  renderAutoPipeline();
+  try {
+    const out = await api.ingestApReport(runId, reportId);
+    state.ap.selected = out.run;
+    const resp = await api.listApRuns();
+    state.ap.runs = resp.runs || [];
+    const gateCode = out.gate?.code ? ` (${out.gate.code})` : "";
+    showToast(`${t("apIngested")}${gateCode}`, out.gate?.passed ? "ok" : "warn");
+  } catch (err) {
+    handleActionError(err);
+  } finally {
+    state.ap.busy = false;
+    renderAutoPipeline();
+  }
+}
+
+function renderAutoPipeline() {
+  const host = document.getElementById("view-autopipeline");
+  if (!host) return;
+  renderAutoPipelineView(
+    host,
+    { ...state.ap, activeReportId: state.activeReport?.report_id || "" },
+    {
+      el,
+      t,
+      actions: {
+        refreshRuns: refreshApRuns,
+        selectRun: selectApRun,
+        initRun: initApRun,
+        advanceRun: advanceApRun,
+        pruneComponent: pruneApComponent,
+        handoffRun: handoffApRun,
+        ingestReport: ingestApActiveReport,
+      },
+    },
+  );
+}
+
 function renderAll() {
   renderConfigure();
   renderLive();
   renderReport();
+  renderAutoPipeline();
   renderViewer();
 }
 
@@ -2673,8 +2827,9 @@ function initResizer() {
 
 // ---------- Event Wiring ----------
 function wireEvents() {
-  ["configure", "live", "report"].forEach((view) => {
-    document.getElementById(`tab-${view}`).addEventListener("click", () => setView(view));
+  ["configure", "live", "report", "autopipeline"].forEach((view) => {
+    const tab = document.getElementById(`tab-${view}`);
+    if (tab) tab.addEventListener("click", () => setView(view));
   });
   ["candidate", "report", "peers", "blind"].forEach((vt) => {
     document.getElementById(`vtab-${vt}`).addEventListener("click", () => setViewerTab(vt));

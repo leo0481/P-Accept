@@ -2572,3 +2572,28 @@ table.data-table tr:hover td {
     height: auto;
   }
 }
+
+/* AutoPipeline control-plane view */
+.ap-card { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.ap-head-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.ap-subheading { margin: 0; font-size: var(--text-base); font-weight: 600; color: var(--ink-primary); }
+.ap-mini-head { margin: 6px 0 2px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-secondary); }
+.ap-init-form, .ap-prune-form { display: flex; flex-direction: column; gap: 8px; }
+.ap-row-actions, .ap-btn-group { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.ap-venue-field { flex: 1; min-width: 120px; }
+.ap-runs-list { display: flex; flex-direction: column; gap: 6px; }
+.ap-run-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-hairline); border-radius: var(--radius-sm); background: var(--bg-surface); text-align: left; }
+.ap-run-row.active { border-color: var(--accent-cobalt); background: var(--accent-cobalt-bg); }
+.ap-run-id { font-weight: 600; font-size: var(--text-sm); color: var(--ink-primary); }
+.ap-run-topic { flex: 1; font-size: var(--text-sm); color: var(--ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-status-pill { font-size: var(--text-sm); padding: 2px 6px; border-radius: 999px; background: var(--bg-recessed); color: var(--ink-primary); }
+.ap-status-pill.status-COMPLETED { background: var(--forensic-emerald-bg); color: var(--forensic-emerald); }
+.ap-status-pill.status-HALT_FOR_HUMAN { background: var(--forensic-crimson-bg); color: var(--forensic-crimson); }
+.ap-chip-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.ap-chip { font-size: var(--text-sm); padding: 2px 7px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline); background: var(--bg-recessed); color: var(--ink-secondary); }
+.ap-chip.done { border-color: var(--forensic-emerald); background: var(--forensic-emerald-bg); color: var(--forensic-emerald); }
+.ap-chip.current { border-color: var(--accent-cobalt); background: var(--accent-cobalt-bg); color: var(--accent-cobalt); font-weight: 600; }
+.ap-chip.fail { border-color: var(--forensic-crimson); background: var(--forensic-crimson-bg); color: var(--forensic-crimson); }
+.ap-compact-list { margin: 0; padding-left: 18px; font-size: var(--text-sm); color: var(--ink-secondary); }
+.ap-meta-line { font-size: var(--text-sm); color: var(--ink-primary); }
+.ap-repair-banner { display: flex; flex-direction: column; gap: 4px; }

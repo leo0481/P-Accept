@@ -137,6 +137,16 @@ export const api = {
     return request(`/api/reports/${encodeURIComponent(reportId)}/render`, { method: "POST", body });
   },
   shutdown: () => request("/api/shutdown", { method: "POST", body: {} }),
+  listApRuns: () => request("/api/autopipeline/runs"),
+  getApRun: (runId) => request(`/api/autopipeline/runs/${encodeURIComponent(runId)}`),
+  initApRun: (payload) => request("/api/autopipeline/init", { method: "POST", body: payload }),
+  advanceApRun: (runId) => request(`/api/autopipeline/runs/${encodeURIComponent(runId)}/advance`, { method: "POST", body: {} }),
+  pruneApComponent: (runId, payload) =>
+    request(`/api/autopipeline/runs/${encodeURIComponent(runId)}/prune`, { method: "POST", body: payload }),
+  handoffApToEval: (runId) =>
+    request(`/api/autopipeline/runs/${encodeURIComponent(runId)}/handoff-eval`, { method: "POST", body: {} }),
+  ingestApReport: (runId, reportId) =>
+    request(`/api/autopipeline/runs/${encodeURIComponent(runId)}/ingest-report`, { method: "POST", body: { report_id: reportId } }),
 };
 
 export function subscribeJobEvents(jobId, { onEvent, onError }) {
