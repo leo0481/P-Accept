@@ -12,6 +12,26 @@ class SchemaValidationError(ValueError):
     """Raised when a serialized wave artifact violates its declared schema."""
 
 
+MIN_PAGE_SUMMARY_CHARS = 15
+
+_RECEIPT_NOTE = "Do NOT emit `reviewer_receipt`; the runtime attaches a payload-bound HMAC-signed receipt."
+
+CROSS_FAMILY_JSON_TEMPLATES: dict[str, str] = {
+    "IdeaCritiqueV1": (
+        'Return EXACTLY this IdeaCritiqueV1 JSON shape: {"idea_id": "<string>", '
+        '"verdict": "proceed|proceed_with_caution|abandon", "score": <number 1-10>, '
+        f'"rationale": "<non-empty string>"}}. {_RECEIPT_NOTE}'
+    ),
+    "AutoReviewV1": (
+        'Return EXACTLY this AutoReviewV1 JSON shape: {"score": <number 1-10>, '
+        '"verdict": "ready|almost|not ready", "weaknesses": ["<string>"], '
+        '"ablation_audit": [{"component": "<string>", "disposition": "kept|removed_and_rerun|pending_removal", '
+        '"metrics": [{"name": "<string>", "polarity": 1|-1, "is_primary": true|false, '
+        f'"full_mean": <number>, "ablated_mean": <number>}}]}}]}}. {_RECEIPT_NOTE}'
+    ),
+}
+
+
 def _require_dict(payload: Any, context: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SchemaValidationError(f"{context}: expected JSON object")
@@ -106,13 +126,16 @@ def _validate_pre_gpu_audit(payload: dict[str, Any]) -> None:
 
 def _validate_exp_run_summary(payload: dict[str, Any]) -> None:
     _require_str(payload, "chunk_id", "ExpRunSummaryV1")
-    _require_enum(payload, "status", frozenset({"completed", "partial", "failed"}), "ExpRunSummaryV1")
+    status = _require_enum(
+        payload, "status", frozenset({"completed", "partial", "failed", "code_error_abort"}), "ExpRunSummaryV1"
+    )
     seeds = _require_list(payload, "seeds", "ExpRunSummaryV1", min_items=1)
     for idx, seed in enumerate(seeds):
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise SchemaValidationError(f"ExpRunSummaryV1.seeds[{idx}]: expected int")
     metrics = _require_dict(payload.get("metrics"), "ExpRunSummaryV1.metrics")
-    if not metrics:
+    # A run that crashed on a code traceback has no metrics; demanding them would force fabricated numbers.
+    if not metrics and status != "code_error_abort":
         raise SchemaValidationError("ExpRunSummaryV1.metrics: must not be empty")
     for metric_name, val in metrics.items():
         if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
@@ -218,6 +241,8 @@ def _validate_visual_audit(payload: dict[str, Any]) -> None:
         page = _require_dict(page_raw, ctx)
         _require_str(page, "png_path", ctx)
         _require_str(page, "sha256", ctx)
+        if len(_require_str(page, "page_summary", ctx).strip()) < MIN_PAGE_SUMMARY_CHARS:
+            raise SchemaValidationError(f"{ctx}.page_summary: expected >= {MIN_PAGE_SUMMARY_CHARS} chars of per-page observation")
     _require_list(payload, "blocking_issues", "VisualAuditV1")
 
 

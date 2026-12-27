@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .state import sign_reviewer_receipt
+from .schemas import validate_payload
+from .state import ReceiptContext, atomic_write_json, sign_reviewer_receipt
 
 
 DEFAULT_MODEL = "gpt-6.3-astra"
@@ -28,7 +30,19 @@ class CodexChunkConfig:
     timeout_s: int = DEFAULT_TIMEOUT_S
     cwd: Path | None = None
     max_words: int = 250
-    sign_run_dir: Path | None = None
+
+
+@dataclass(frozen=True)
+class CrossFamilyWaveContext:
+    """Signed wave coordinates plus Codex settings for executing cross-family tasks."""
+
+    stage: str
+    wave_nonce: str
+    config: CodexChunkConfig = field(default_factory=CodexChunkConfig)
+
+
+class CrossFamilyReviewError(RuntimeError):
+    """Raised when a cross-family review produced no usable JSON (timeout, unavailable, or error)."""
 
 
 @dataclass(frozen=True)
@@ -42,6 +56,11 @@ class AttemptRecord:
     stdout: str
     stderr: str
     cmd: list[str]
+
+
+def codex_available() -> bool:
+    """Return True when the `codex` CLI binary is on PATH."""
+    return shutil.which("codex") is not None
 
 
 def build_codex_command(model: str, effort: str) -> list[str]:
@@ -142,8 +161,6 @@ def review_single_chunk(
         parsed = _extract_json_from_output(record.stdout) if record.status == "ok" else None
         effective_status = "error" if (record.status == "ok" and parsed is None) else record.status
         receipt = _build_receipt(record, effective_status)
-        if cfg.sign_run_dir is not None:
-            receipt = sign_reviewer_receipt(cfg.sign_run_dir, receipt)
         attempts.append(receipt)
         if effective_status == "ok":
             return {
@@ -177,3 +194,29 @@ def review_chunks(
         {"item_id": entry["item_id"], **review_single_chunk(entry["prompt"], config=config, runner=runner)}
         for entry in items
     ]
+
+
+def write_signed_review(run_dir: Path, task: dict[str, Any], review: dict[str, Any], context: ReceiptContext) -> str:
+    """Bind the review payload into an HMAC-signed receipt, validate the schema, and write output atomically."""
+    payload = {k: v for k, v in review.items() if k != "reviewer_receipt"}
+    receipt = sign_reviewer_receipt(run_dir, dict(review["reviewer_receipt"]), payload=payload, context=context)
+    merged = validate_payload(str(task["schema"]), {**payload, "reviewer_receipt": receipt})
+    output_path = Path(str(task["output_path"]))
+    atomic_write_json(output_path, merged)
+    return str(output_path)
+
+
+def execute_cross_family_wave_task(
+    run_dir: Path,
+    task: dict[str, Any],
+    wave_ctx: CrossFamilyWaveContext,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> str:
+    """Run one cross-family task's staged prompt through `codex exec` and write the signed artifact."""
+    prompt = Path(str(task["prompt_path"])).read_text(encoding="utf-8")
+    outcome = review_single_chunk(prompt, config=wave_ctx.config, runner=runner)
+    if outcome["status"] != "ok":
+        raise CrossFamilyReviewError(f"cross-family review for {task['task_id']} returned status {outcome['status']!r}")
+    review = {**outcome["parsed"], "reviewer_receipt": outcome["reviewer_receipt"]}
+    context = ReceiptContext(wave_ctx.stage, wave_ctx.wave_nonce, str(task["task_id"]))
+    return write_signed_review(run_dir, task, review, context)

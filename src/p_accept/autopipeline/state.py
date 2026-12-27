@@ -24,6 +24,9 @@ PIPELINE_REL_DIR = Path(".aris") / "pipeline"
 STATE_FILENAME = "state.json"
 LEDGER_FILENAME = "state_ledger.jsonl"
 HMAC_KEY_FILENAME = "state_hmac.key"
+RENDER_MANIFEST_FILENAME = "render_manifest.json"
+RENDER_CACHE_DIRNAME = "render_cache"
+UNKNOWN_HOST_FAMILY = "unknown"
 DEFAULT_STRIKE_LIMIT = 3
 CODE_SUFFIXES: tuple[str, ...] = (".py", ".sh", ".yaml", ".yml", ".json")
 _IGNORED_PARTS = frozenset({"__pycache__"})
@@ -41,6 +44,15 @@ class WaveSignature:
 
     wave_nonce: str
     signature_hex: str
+
+
+@dataclass(frozen=True)
+class ReceiptContext:
+    """Wave coordinates a reviewer receipt is cryptographically bound to."""
+
+    stage: str
+    wave_nonce: str
+    task_id: str
 
 
 def utc_now_iso() -> str:
@@ -61,6 +73,15 @@ def ledger_path(project_root: Path) -> Path:
 
 def _hmac_key_path(project_root: Path) -> Path:
     return pipeline_dir(project_root) / HMAC_KEY_FILENAME
+
+
+def render_cache_dir(project_root: Path) -> Path:
+    return pipeline_dir(project_root) / RENDER_CACHE_DIRNAME
+
+
+def render_manifest_path(project_root: Path) -> Path:
+    """Manifest lives outside render_cache/ so the visual auditor cannot copy its precomputed digests."""
+    return pipeline_dir(project_root) / RENDER_MANIFEST_FILENAME
 
 
 def atomic_write_json(target: Path, payload: Any) -> None:
@@ -133,18 +154,20 @@ def sha256_directory(directory: Path, suffixes: tuple[str, ...] | None = None) -
     return digest.hexdigest()
 
 
+def wave_task_binding(task: dict[str, Any]) -> dict[str, Any]:
+    """Return the signed subset of a tasks.json entry (routing, tier, and capabilities cannot be flipped)."""
+    return {
+        "task_id": str(task["task_id"]),
+        "schema": str(task.get("schema") or ""),
+        "output_path": str(task["output_path"]),
+        "role": str(task.get("role") or ""),
+        "model_tier": str(task.get("model_tier") or ""),
+        "capabilities": dict(task.get("capabilities") or {}),
+    }
+
+
 def _canonical_wave_bytes(stage: str, wave_nonce: str, task_bindings: list[dict[str, Any]]) -> bytes:
-    ordered = sorted(
-        (
-            {
-                "task_id": str(b["task_id"]),
-                "schema": str(b.get("schema") or ""),
-                "output_path": str(b["output_path"]),
-            }
-            for b in task_bindings
-        ),
-        key=lambda entry: entry["task_id"],
-    )
+    ordered = sorted((wave_task_binding(b) for b in task_bindings), key=lambda entry: entry["task_id"])
     body = {"stage": stage, "wave_nonce": wave_nonce, "tasks": ordered}
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -172,23 +195,46 @@ def verify_wave_signature(
     return hmac.compare_digest(expected, signature.signature_hex)
 
 
+def payload_sha256(payload: dict[str, Any]) -> str:
+    """Return canonical JSON SHA-256 of a review artifact excluding its `reviewer_receipt`."""
+    body = {k: v for k, v in payload.items() if k != "reviewer_receipt"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def _canonical_receipt_bytes(receipt: dict[str, Any]) -> bytes:
     unsigned = {k: v for k, v in receipt.items() if k != "receipt_hmac"}
     return json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def sign_reviewer_receipt(project_root: Path, receipt: dict[str, Any]) -> dict[str, Any]:
-    """Attach an HMAC-SHA256 signature to a reviewer receipt using the run's secret key."""
+def sign_reviewer_receipt(
+    project_root: Path,
+    receipt: dict[str, Any],
+    *,
+    payload: dict[str, Any],
+    context: ReceiptContext,
+) -> dict[str, Any]:
+    """Stamp wave coordinates + payload digest onto a receipt and HMAC every receipt field."""
+    bound = {
+        **{k: v for k, v in receipt.items() if k != "receipt_hmac"},
+        "stage": context.stage,
+        "wave_nonce": context.wave_nonce,
+        "task_id": context.task_id,
+        "payload_sha256": payload_sha256(payload),
+    }
     key = _ensure_hmac_key(project_root)
-    mac = hmac.new(key, _canonical_receipt_bytes(receipt), hashlib.sha256).hexdigest()
-    return {**receipt, "receipt_hmac": mac}
+    mac = hmac.new(key, _canonical_receipt_bytes(bound), hashlib.sha256).hexdigest()
+    return {**bound, "receipt_hmac": mac}
 
 
-def verify_reviewer_receipt(project_root: Path, receipt: dict[str, Any]) -> bool:
-    """Verify a reviewer receipt's HMAC-SHA256 signature in constant time."""
+def verify_reviewer_receipt(project_root: Path, receipt: dict[str, Any], *, payload: dict[str, Any]) -> bool:
+    """Verify the receipt HMAC and that it binds exactly this payload (rejects payload swaps/replays)."""
     provided = receipt.get("receipt_hmac")
     key_file = _hmac_key_path(project_root)
     if not isinstance(provided, str) or not provided or not key_file.is_file():
+        return False
+    if any(not isinstance(receipt.get(name), str) for name in ("stage", "wave_nonce", "task_id")):
+        return False
+    if receipt.get("payload_sha256") != payload_sha256(payload):
         return False
     key = key_file.read_text(encoding="utf-8").strip().encode("ascii")
     expected = hmac.new(key, _canonical_receipt_bytes(receipt), hashlib.sha256).hexdigest()
@@ -261,7 +307,8 @@ def init_state(project_root: Path, topic: str, venue: str = "", run_id: str = ""
         "artifact_digests": {},
         "stage_artifacts": {},
         "gate_receipts": {},
-        "locks": {},
+        "locks": {"require_signed_receipts": True, "allow_provisional_same_family": False},
+        "host_family": UNKNOWN_HOST_FAMILY,
         "pruned_components": [],
         "loop_counts": {"ablation_rerun": 0, "audit_fix": 0, "p_accept_round": 0},
         "error_strikes": {"last_signature": "", "count": 0, "recent_signatures": []},
@@ -292,6 +339,17 @@ def save_state(project_root: Path, state: dict[str, Any]) -> None:
     """Persist updated state atomically with an updated UTC timestamp."""
     state["updated_at"] = utc_now_iso()
     atomic_write_json(state_path(project_root), state)
+
+
+def enable_provisional_same_family(project_root: Path, state: dict[str, Any], reason: str) -> None:
+    """Explicitly allow same-family provisional review receipts and record the audited reason."""
+    state.setdefault("locks", {})["allow_provisional_same_family"] = True
+    save_state(project_root, state)
+    append_ledger(
+        project_root,
+        "provisional_same_family_enabled",
+        {"reason": reason, "host_family": state.get("host_family", UNKNOWN_HOST_FAMILY)},
+    )
 
 
 def _is_two_cycle(recent: list[str]) -> bool:
