@@ -342,7 +342,12 @@ def _handle_post_dynamic(handler: Any, ctx: Any, path: str) -> bool:
             raise GuiError(400, "INVALID_FIELD", "year must be an integer", field="year")
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
             raise GuiError(400, "INVALID_FIELD", "main_page_limit must be a positive integer", field="main_page_limit")
-        handler.send_json(200, ctx.pdf.page_check(rec["path"], venue=venue.strip(), year=year, main_page_limit=limit))
+        try:
+            check = ctx.pdf.page_check(rec["path"], venue=venue.strip(), year=year, main_page_limit=limit,
+                                       paper_type=body.get("paper_type", "main"))
+        except (TypeError, ValueError) as exc:
+            raise GuiError(400, "INVALID_FIELD", "Invalid page check options") from exc
+        handler.send_json(200, check)
         return True
     if m := _RE_FILE_BLIND_PREVIEW.match(path):
         file_id = _validate_id(m.group(1), "file_id")

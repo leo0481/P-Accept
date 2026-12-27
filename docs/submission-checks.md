@@ -1,0 +1,47 @@
+# Review submission checks
+
+Run the check on the final anonymous review PDF before collecting references. It uses local rules and requires no accounts. Full evaluation includes the same check. Missing or uncertain evidence stays visible. No risk count or manual item changes the estimated probability. A short paper can be complete.
+
+```sh
+p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft.pdf --out desk.json
+p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
+p-accept evaluate --venue ICML --year 2027 --candidate draft.pdf --strict-desk
+```
+
+Use the standalone command for a zero-model check. It returns 0 when it emits findings, including risks. Invalid or unreadable input returns 2. In evaluation, an unreadable PDF stops the run. With `--strict-desk` a risk also stops the run before peer retrieval or inference, returning 2. Resolve the issue or inspect the evidence before running normally.
+
+| Finding | What to do |
+|---|---|
+| Risk | Inspect a possible violation, such as missing required content or exceeding an identified content budget. |
+| Review | Check ambiguities such as heading variants, anonymity, template signals or extraction quality. |
+| Manual | Check the submission portal, supplementary files and conditions the PDF cannot establish. |
+| Pass | The specific pattern check cleared. This does not certify compliance. |
+
+## Policy scope
+
+Profiles cover research submissions for review. Use `--paper-type other` to avoid applying a main-track policy to a workshop, position paper, final copy or other track. An unrecognized year gets general screening. A supplied page budget is advisory outside a verified profile. A different peer venue never changes the target rules. Recheck official pages for changes after 27 December 2026.
+
+### ACL 2027 via ARR
+
+Long papers default to eight pages. Short papers use four and require `--paper-type short` on both commands. Check that the dedicated Limitations section follows the main content, precedes references and adds no methods or results. Ethical considerations are optional. The checker looks for the required heading, apparent empty content, position and mixed pages. It also checks A4, possible margin breaches, contact details, PDF author metadata, repository links and tracking services. Inspect the actual layout, citations, download privacy and supplementary files by hand. [ARR call](https://aclrollingreview.org/cfp) · [ACL layout](https://acl-org.github.io/ACLPUB/formatting.html)
+
+Verify commitment eligibility, previous versions, revisions, overlapping submissions, preprint choice, AI assistance, contributor registration, profiles, author caps and complete Responsible NLP checklist answers. A paper cannot prove these conditions by itself. [ACL 2027 call](https://2027.aclweb.org/calls/main/) · [ARR checklist](https://aclrollingreview.org/authorchecklist)
+
+### ICML 2027 main track
+
+The main paper has eight pages. Use the review LaTeX style and one submission PDF with references and appendices. The author instructions give a 50 MB submission limit. Check the live portal as well. Confirm the impact discussion, substantive AI use or explicit absence of such use, anonymous supporting code and supplementary manuscripts. [Author instructions](https://icml.cc/Conferences/2027/AuthorInstructions)
+
+An unnumbered AI Disclosure Statement before References satisfies both official descriptions. The AI policy allows either side of References, so a later heading prompts review. The check also flags an absent or apparently empty Impact Statement and asks about payment or waiver, reviewer eligibility, caps, conflicts, dual submissions and registrations. [AI policy](https://icml.cc/Conferences/2027/UseOfGenerativeAIByAuthors) · [ICML 2027 call](https://icml.cc/Conferences/2027/CallForPapers)
+
+### Other editions
+
+- [ICLR 2027](https://iclr.cc/Conferences/2027/AuthorGuidelines) has nine submission pages and a required [AI-use disclosure](https://iclr.cc/Conferences/2027/AIPolicyForAuthors).
+- [CVPR 2027](https://cvpr.thecvf.com/Conferences/2027/AuthorGuidelines) has eight content pages and a required LLM Usage Statement. Check the allowed extra material carefully.
+- [NeurIPS 2026 main](https://neurips.cc/Conferences/2026/MainTrackHandbook) has nine content pages and a required paper checklist.
+- Other profiles use common format and anonymity checks, plus manual prompts for NLP and architecture submissions. Verify exact year, track, layout and policy separately.
+
+## Limits and evidence
+
+PDF extraction may reorder columns, include running headers, skip scanned text or miss nonstandard headings. Page counts estimate the last page containing main text, including mixed pages. A heading match cannot prove substantive adequacy. Inspect the rendered file. The local result contains rule IDs, status and remediation guidance without copying author names or raw text. Manually check coauthor identities, citations, forms and external obligations.
+
+The [controlled checks](../tests/test_submission_checks.py) use synthetic PDFs. The [experiment summary](../results/stage1_revision/README.md) describes separate validation of writing edits, cost and calibration.

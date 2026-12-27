@@ -2346,6 +2346,8 @@ def render_report_pdf(
     lang: str = "en",
 ) -> str:
     """Render an evaluation report payload into a 2-part editorial print PDF ('en' or 'zh')."""
+    from p_accept.revision_notes import append_pdf_notes
+
     out_path = Path(out_pdf)
     chrome_bin = _find_chrome_binary() if engine in ("auto", "chrome") else None
     if engine == "chrome" and not chrome_bin:
@@ -2358,6 +2360,8 @@ def render_report_pdf(
             if engine == "chrome":
                 raise
         else:
+            append_pdf_notes(payload, out_path)
             return "chrome"
     _render_via_matplotlib(payload, out_path, lang=lang)
+    append_pdf_notes(payload, out_path)
     return "matplotlib"

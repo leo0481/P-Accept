@@ -192,6 +192,9 @@ class TechnicalDossier:
     latency_s: float = 0.0
     vision_used: bool = False
 
+    # Populated only after ranking, never serialized into a Stage A checkpoint.
+    technical_review: dict[str, Any] | None = None
+
     def veto_score(self) -> float:
         """Numeric veto resistance in [0, 1] (1.0=none/clean, 0.0=fatal flaw)."""
         raw = str(self.dossier.get("fatal_flaw_severity", "minor")).strip().lower()
@@ -723,7 +726,9 @@ class TechnicalDossier:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        result = asdict(self)
+        result.pop("technical_review", None)
+        return result
 
 
 def aggregate_stage_a_veto_and_champion(

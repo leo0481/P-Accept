@@ -432,6 +432,15 @@ def test_preflight_standard_nonstandard_and_weak_model_gate(gui_env: dict[str, A
     assert res["requires_protocol_override"] is False
     assert isinstance(res["cli_preview"], list) and "evaluate" in res["cli_preview"]
     assert res["page_check"]["main_body_pages"] >= 1
+    assert res["page_check"]["desk_check"]["profile"] == "ICLR"
+    status, short = client.post_json(
+        "/api/preflight-check",
+        {"candidate_id": cand_id, "venue": "ACL", "year": 2027, "paper_type": "short", "model": "claude-cli:opus"},
+    )
+    assert status == 200
+    assert short["page_check"]["limit"] == short["venue_info"]["main_body_page_limit"] == 4
+    assert "short" in short["cli_preview"]
+    assert short["page_check"]["desk_check"]["paper_type"] == "short"
 
     # Nonstandard protocol requires override
     status, nonstd = client.post_json(

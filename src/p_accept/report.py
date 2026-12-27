@@ -250,7 +250,7 @@ def format_report_markdown(
                     f"> **Protocol Status:** `{protocol_audit.get('status_label', 'STANDARD PROTOCOL VERIFIED')}` · `K={protocol_audit.get('k_refs', rank_res.k_refs)}` "
                     f"`{protocol_audit.get('ref_selection', 'topic_matched')}` peers · `M={protocol_audit.get('permutations', rank_res.n_permutations)}` "
                     f"permutations · vision `{'ON' if protocol_audit.get('vision', True) else 'OFF'}` · "
-                    f"bidirectional A/B+B/A pairwise `{'ON' if protocol_audit.get('bidirectional_pairwise', True) else 'OFF'}`{t_note}{sim_note}{source_note}",
+                    f"candidate verification `{'ON' if protocol_audit.get('candidate_verification') else 'OFF'}`{t_note}{sim_note}{source_note}",
                     "",
                 ]
             )

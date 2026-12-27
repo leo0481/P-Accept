@@ -10,8 +10,8 @@ from typing import Any
 import pymupdf
 
 from p_accept.blind import count_main_body_pages_from_pages
-from p_accept.cli import lookup_venue_page_limit
 from p_accept.gui.contracts import GuiError
+from p_accept.desk import inspect_submission
 
 MIN_WIDTH = 240
 MAX_WIDTH = 1600
@@ -82,58 +82,25 @@ class PdfService:
         venue: str,
         year: int | None = None,
         main_page_limit: int | None = None,
+        paper_type: str = "main",
     ) -> dict[str, Any]:
-        """Compare PDF main-body page count against the venue page-limit gate (`limit - 2`)."""
-        limit = main_page_limit if main_page_limit is not None else lookup_venue_page_limit(venue, year=year)
+        """Use the same review profile as the CLI. Page limits are upper bounds."""
         if path.suffix.lower() != ".pdf":
-            return {
-                "total_pages": None,
-                "main_body_pages": None,
-                "limit": int(limit) if limit is not None else None,
-                "will_reject": False,
-                "status": "not_applicable",
-                "message": "Page-limit gate applies to PDF manuscripts only.",
-            }
-        info = self.inspect(path)
-        total = int(info["pages"])
-        main_body = int(info["main_body_pages"])
-        if limit is None:
-            return {
-                "total_pages": total,
-                "main_body_pages": main_body,
-                "limit": None,
-                "will_reject": False,
-                "status": "no_limit",
-                "message": f"{total} total pages (~{main_body} main-body); no configured page limit for {venue}.",
-            }
-        lim = int(limit)
-        gate = lim - 2
-        will_reject = main_body < gate
-        if will_reject:
-            status = "reject"
-            msg = (
-                f"Main body (~{main_body} pp, {total} total) is below the {venue} reject gate "
-                f"({gate} pp = limit {lim} − 2); evaluation will exit at 0 LLM tokens."
-            )
-        elif main_body > lim:
-            status = "warn"
-            msg = (
-                f"Main body (~{main_body} pp, {total} total) exceeds the {lim}-page {venue} main-body limit "
-                f"(clears minimum-length gate {gate} pp; check if references or appendices were counted)."
-            )
-        else:
-            status = "ok"
-            msg = (
-                f"Main body (~{main_body} pp, {total} total) fits the {lim}-page {venue} limit "
-                f"(minimum-length gate: {gate} pp)."
-            )
+            return dict(total_pages=None, main_body_pages=None, limit=main_page_limit,
+                        will_reject=False, status="not_applicable", message="Verify the rendered PDF separately.")
+        with self._lock:
+            desk = inspect_submission(path, venue, year, paper_type=paper_type,
+                                      page_limit=main_page_limit if paper_type == "main" else None)
+        total, main_body, limit = desk.get("total_pages"), desk["main_pages"], desk["page_limit"]
+        excess = main_body and limit and main_body > limit
+        warnings = any(desk["counts"].get(k) for k in ("risk", "review", "blocked"))
+        msg = f"Local desk check ({desk['paper_type']}) - {desk['counts']}"
+        if excess:
+            msg = f"Estimated main text ({main_body} pages) exceeds the {limit}-page budget. {msg}"
         return {
-            "total_pages": total,
-            "main_body_pages": main_body,
-            "limit": lim,
-            "will_reject": will_reject,
-            "status": status,
-            "message": msg,
+            "total_pages": total, "main_body_pages": main_body or total, "limit": limit,
+            "will_reject": bool(desk["counts"].get("blocked")),
+            "status": "warn" if warnings else "ok", "message": msg, "desk_check": desk,
         }
 
     def _render_unlocked(self, pdf_path: Path, page_idx: int, width: int) -> bytes:

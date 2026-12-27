@@ -1,0 +1,277 @@
+"""Local submission preflight. No network, language model, manuscript snippets or identity fields."""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+import re
+from typing import Any
+
+import pymupdf
+
+# Review submissions only. A profile must match the year and track before rules apply.
+PROFILES = {
+    ("ACL", 2027): (8, [
+        "https://2027.aclweb.org/calls/main/",
+        "https://aclrollingreview.org/cfp",
+        "https://aclrollingreview.org/authorchecklist",
+        "https://acl-org.github.io/ACLPUB/formatting.html",
+    ]),
+    ("ICML", 2027): (8, [
+        "https://icml.cc/Conferences/2027/AuthorInstructions",
+        "https://icml.cc/Conferences/2027/CallForPapers",
+        "https://icml.cc/Conferences/2027/UseOfGenerativeAIByAuthors",
+    ]),
+    ("ICLR", 2027): (9, [
+        "https://iclr.cc/Conferences/2027/AuthorGuidelines",
+        "https://iclr.cc/Conferences/2027/AIPolicyForAuthors",
+    ]),
+    ("CVPR", 2027): (8, ["https://cvpr.thecvf.com/Conferences/2027/AuthorGuidelines"]),
+    ("NEURIPS", 2026): (9, ["https://neurips.cc/Conferences/2026/MainTrackHandbook"]),
+}
+
+MANUAL = {
+    "ACL": {
+        "route": "Select the eligible ARR cycle, then commit the reviewed version to ACL on time. Check long vs short and the track.",
+        "template": "Check the ACL review template, two 7.7 cm columns, 0.6 cm gutter, line numbers, fonts and legibility.",
+        "limits_content": "Discuss constraints honestly in Limitations. Move any new methods, results or analysis back into the page budget.",
+        "ethics": "Verify consent, data licenses, participant protection and ethics approvals as applicable. Ethical Considerations is optional.",
+        "responsible_nlp": "Complete the Responsible NLP checklist truthfully. Give precise section pointers and justify non-applicable items.",
+        "preprint": "Confirm the declared preprint status and observe any binding embargo. Check self-citations and supplementary anonymity.",
+        "originality": "Check prior publication, simultaneous review, commitment overlaps and related concurrent submissions. Explain the differences.",
+        "resubmission": "For revisions, link the previous ARR submission, document changes and address reviews. Verify author change rules.",
+        "profiles": "Verify all authors and service contributors have current OpenReview affiliations, emails, status, ORCID and applicable bibliography links.",
+        "caps": "Check the 20-paper author cap and five-paper first or joint-first author cap. Confirm the author list before the deadline.",
+        "service": "For guaranteed review, check a qualified contributor has vouched for at most two papers and registered within 48 hours after the deadline.",
+        "withdrawal": "Check withdrawal timing and cycle eligibility. A prior reviewed ARR paper must follow the resubmission process.",
+        "ai_content": "Check AI-assisted content against ACL policy. Identify generated material where required and verify citations, code and claims.",
+        "appendices": "Keep the core argument self-contained. Check appendix layout, anonymous supplement access and AI use disclosures.",
+    },
+    "ICML": {
+        "template": "Use the ICML 2027 LaTeX review style, two columns, correct running title, line numbers and unmodified fonts and spacing.",
+        "packaging": "Combine main paper, references and appendices in one submission PDF. Check the live portal size limit and separate supplement rules.",
+        "impact_content": "Assess beneficial and harmful societal consequences and ethical issues. Ensure the impact section adds no technical results.",
+        "disclosure_content": "State substantive AI uses and how outputs were checked, or explicitly state none. Routine editing alone is exempt from detail.",
+        "supplements": "Anonymize code, data, paths, archives and repository history. Include anonymized manuscripts for anonymous references.",
+        "originality": "Check overlap with published or concurrent work and the dual submission rules, including related work by overlapping authors.",
+        "registration": "Check abstract registration, full-paper deadline, title and author-list consistency, profiles, conflicts and subject areas.",
+        "fee": "Confirm payment by January 28 AoE or an approved waiver. A pending request is insufficient.",
+        "caps": "Verify at most 20 submissions per author and committee service for authors on three or more papers.",
+        "service": "Check reciprocal reviewer designation, eligibility, the six-designation cap and any no-eligible-reviewer exception.",
+        "review_copy": "Inspect the first page for a review-mode title block. Remove identifying acknowledgments and accepted-version notices.",
+        "integrity": "Verify citations, generated material, consent, licenses, evidence and ethical compliance. Check all authors approved the upload.",
+    },
+    "ICLR": {"ai_content": "Match the AI-use section to the submission form. Check the required disclosures and author responsibilities.",
+             "supplements": "Check author caps, service commitments, conflicts, anonymity and appendix placement after references."},
+    "CVPR": {"llm_content": "Disclose tools, affected parts and extent, including grammar edits, or state none. Check the author cap and review duties.",
+             "supplements": "Only references and the LLM Usage Statement may exceed eight pages. Move supplementary content to its own upload."},
+    "NEURIPS": {"checklist_content": "Keep the completed checklist in the paper, with justified answers and section pointers. Confirm the main-track portal and template."},
+}
+
+HEADINGS = {
+    "references": r"references|bibliography",
+    "conclusion": r"conclusions?(?: and (?:future work|discussion))?|discussion and conclusions?",
+    "limitations": r"limitations",
+    "ethics": r"ethical considerations|ethics statement",
+    "impact": r"(?:broader )?impact statement|broader impacts?",
+    "ai": r"(?:generative )?ai (?:disclosure(?: statement)?|use(?: statement)?|usage(?: statement)?)|(?:statement (?:of|on) )?use of (?:generative )?ai|llm usage statement",
+    "checklist": r"(?:neurips )?paper checklist|neurips checklist",
+    "acknowledgments": r"acknowledg(?:e)?ments?",
+    "reproducibility": r"reproducibility statement",
+    "appendix": r"(?:appendix|appendices)(?: [a-z0-9](?:[.:] .*)?)?",
+}
+HEADING = re.compile(
+    r"^\s*(?:#+\s*)?(?P<num>\d+(?:\.\d+)*\.?\s+)?"
+    + "(?:" + "|".join(f"(?P<{k}>{v})" for k, v in HEADINGS.items()) + r")[.:]?\s*$", re.I
+)
+TRAILING = {
+    "ACL": {"limitations", "ethics"}, "ICML": {"impact", "ai"},
+    "ICLR": {"ai", "ethics", "reproducibility"}, "CVPR": {"ai"}, "NEURIPS": {"checklist"},
+}
+
+
+def _scan_pdf(path: Path, profile: str, add) -> list[str]:
+    """Return extracted pages to this process only. Restrict diagnostics to counts and locations."""
+    pages, sizes, margins, hidden, fonts, uris = [], [], [], [], set(), []
+    with pymupdf.open(path) as doc:
+        if doc.needs_pass or not doc.is_pdf or not doc.page_count:
+            raise ValueError("Locked, empty or wrong format")
+        author = (doc.metadata.get("author") or "").strip().lower()
+        named = author and not re.fullmatch(r"anonymous(?: authors?)?|anon|unknown", author)
+        add("metadata", "review" if named else "pass",
+            "Clear identifying PDF author metadata." if named else "No obvious author value in PDF metadata.")
+        for n, page in enumerate(doc, 1):
+            pages.append(page.get_text())
+            uri_list = [a.get("uri", "") or "" for a in page.get_links()]
+            uris.extend(uri_list)
+            rect = page.rect
+            expected = {"ACL": (595, 842), "ICML": (612, 792)}.get(profile)
+            if expected and (abs(rect.width - expected[0]) > 3 or abs(rect.height - expected[1]) > 3):
+                sizes.append(n)
+            if profile == "ACL" and any(
+                (x < 67 or y < 67 or x1 > rect.width - 67 or y1 > rect.height - 67)
+                and not w.isdigit() for x, y, x1, y1, w, *_ in page.get_text("words")
+            ):
+                margins.append(n)
+            if any(span["type"] == 3 or span.get("opacity") == 0 for span in page.get_texttrace()):
+                hidden.append(n)
+            fonts.update(f[0] for f in page.get_fonts() if f[2] == "Type3")
+        if expected:
+            size = "A4" if profile == "ACL" else "US Letter"
+            add("paper_size", "review" if sizes else "pass",
+                f"Check {size} template. Mismatch on pages {sizes[:8]}." if sizes else f"All pages are {size}.")
+        if profile == "ACL":
+            add("margins", "review" if margins else "pass",
+                f"Inspect text near the 2.5 cm margins on pages {margins[:8]}." if margins else "No obvious text outside ACL margins.")
+        add("hidden_text", "review" if hidden else "pass",
+            f"Inspect invisible text or OCR layers on pages {hidden[:8]}." if hidden else "No invisible text spans detected.")
+        add("fonts", "review" if fonts else "pass", f"{len(fonts)} Type 3 fonts detected. Check embedding and readability.")
+        add("link_targets", "review" if any(re.search(r"github|gitlab|dropbox|drive\.google|mailto:", u, re.I) for u in uris)
+            else "pass", f"Scanned {len(uris)} URI targets for repository, sharing and email links. Verify anonymity.")
+    return pages
+
+
+def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: str = "main",
+                       page_limit: int | None = None) -> dict[str, Any]:
+    """Review-format risk indicators. Never infer editorial decisions or modify scores."""
+    name = venue.strip().upper()
+    if paper_type not in {"long", "short", "main", "other"} or (paper_type in {"long", "short"} and name != "ACL"):
+        raise ValueError("Select long or short only for ACL. Use main or other for other venues.")
+    if page_limit is not None and page_limit <= 0:
+        raise ValueError("A page limit must be positive.")
+    if name == "ACL" and paper_type == "main":
+        paper_type = "long"
+    limit, sources = PROFILES.get((name, year), (None, [])) if paper_type != "other" else (None, [])
+    profile = name if sources else ""
+    if profile == "ACL" and paper_type == "short":
+        limit = 4
+    checks = []
+
+    def add(rule, status, detail):
+        checks.append(dict(rule=rule, status=status, detail=detail))
+
+    if page_limit and limit and page_limit != limit:
+        add("override", "review", f"Local limit {page_limit} differs from the published {limit}. Check the selected track.")
+    budget = limit or page_limit
+    result = dict(venue=name, year=year, paper_type=paper_type, profile=profile or "general",
+                  page_limit=budget, sources=sources, checks=checks, main_pages=None)
+
+    def finish():
+        result["counts"] = dict(Counter(c["status"] for c in checks))
+        return result
+
+    if not profile:
+        add("policy", "manual", "No verified policy for this edition and track. Confirm page budget, exclusions, template, statements and deadlines.")
+        if name in {"ISCA", "MICRO", "HPCA", "ASPLOS"}:
+            add("architecture", "manual", "Check appendix rules, artifact declarations, prior workshop overlap and cycle-specific resubmission rules.")
+        if name in {"EMNLP", "ACL", "NAACL"}:
+            add("nlp", "manual", "Confirm ARR route, short or long limit, Limitations, Responsible NLP checklist and service requirements.")
+    pdf = path.suffix.lower() == ".pdf"
+    if pdf:
+        try:
+            pages = _scan_pdf(path, profile, add)
+        except (ValueError, RuntimeError, OSError, pymupdf.FileDataError):
+            add("file", "blocked", "Cannot inspect the submission PDF. Check encryption, file integrity and access.")
+            return finish()
+        if profile == "ICML":
+            size = path.stat().st_size
+            add("file_size", "risk" if size > 50_000_000 else "pass",
+                f"{size / 1e6:.2f} MB against the 50 MB submission limit. Verify the live portal.")
+    else:
+        pages = [path.read_text(encoding="utf-8")]
+        add("format", "manual", "Text input. Verify the exported PDF, size, fonts, layout, links and metadata separately.")
+    result["total_pages"] = len(pages) if pdf else None
+    text = "\n".join(pages)
+    sparse = not text.strip() or (pdf and any(len(p.strip()) < 10 for p in pages))
+    if sparse:
+        add("extraction", "review", "Little or no text on some pages. Inspect scans, figures and missing sections manually.")
+    lines = [(n, " ".join(line.split())) for n, p in enumerate(pages, 1)
+             for line in p.splitlines() if line.strip() and not line.strip().isdigit()]
+    marks = {}
+    for i, (page, line) in enumerate(lines):
+        match = HEADING.fullmatch(line)
+        if match:
+            marks.setdefault(match.lastgroup, (i, page, bool(match["num"])))
+    ref = marks.get("references", (len(lines),))[0]
+    add("references", "pass" if "references" in marks else "review",
+        "References heading located." if "references" in marks else "Confirm the bibliography and where the page budget ends.")
+    if pdf and budget and not sparse:
+        ends = {"references"} | TRAILING.get(profile, set())
+        boundary = min([marks[h][0] for h in ends if h in marks] + [len(lines)])
+        # An early statement cannot exempt later technical sections from the budget.
+        for i in range(boundary + 1, ref):
+            if re.fullmatch(r"(?:#+\s*)?(?:\d+(?:\.\d+)*\.?\s+)?(?:methods?|methodology|evaluation|experiments?|results|discussion|conclusions?)", lines[i][1], re.I):
+                add("order", "review", "Main content may follow an exempt section. Check placement and count through the final technical section.")
+                boundary = min([marks[h][0] for h in ends if h in marks and marks[h][0] > i] + [len(lines)])
+        main = max((p for p, _ in lines[:boundary]), default=0)
+        result["main_pages"] = main
+        status = "review" if not main or (main > budget and (not limit or boundary == len(lines))) else (
+            "risk" if main > budget else "pass")
+        add("length", status, f"Estimated {main} main pages against a {budget}-page budget. Check mixed pages and section boundaries.")
+    else:
+        add("length", "manual", f"Count main content on the rendered PDF. Page budget: {budget or 'unverified'}.")
+    if "appendix" in marks and (marks["appendix"][0] < ref or profile == "CVPR"):
+        add("appendix", "review", "Check appendix placement and whether it must be separate or counts against the main limit.")
+    patterns = {
+        "email": (r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", "Inspect contact details. Remove author identifiers."),
+        "links": (r"github\.com|gitlab\.com|drive\.google|dropbox\.com|bitbucket\.org",
+                  "Check authorship, history and access logs. ARR disallows download tracking links." if profile == "ACL"
+                  else "Check for identifying repository owners, histories and access logs."),
+        "instructions": (r"ignore (?:all |the )?(?:previous|prior) instructions|give (?:this|the) paper (?:a )?high score",
+                         "Inspect possible reviewer-directed instructions, including examples in research on prompting."),
+        "template": (r"your paper title|author name\s+affiliation|insert (?:abstract|title) here",
+                     "Remove remaining template placeholders."),
+    }
+    for rule, (pattern, action) in patterns.items():
+        hits = [i for i, p in enumerate(pages, 1) if re.search(pattern, p, re.I)]
+        add(rule + "_scan", "review" if hits else "pass", (action + (f" Pages {hits[:8]}." if pdf else ""))
+            if hits else f"No obvious {rule} pattern in extracted text.")
+    if profile in {"ACL", "ICML"}:
+        header = pages[0].split("Abstract", 1)[0]
+        likely_named = re.search(r"\b(university|institute of|department of|corresponding author|accepted at)\b", header, re.I)
+        if likely_named and not re.search(r"\banonymous\b", header, re.I):
+            add("title_block", "review", "Check possible affiliations or author identifiers before the abstract on page one.")
+        if profile == "ACL" and re.search(r"dropbox\.com", text, re.I):
+            add("tracking", "review", "Check whether this is a submission file link. Replace any service that tracks downloads.")
+    if "acknowledgments" in marks:
+        add("acknowledgments", "review", "Check funding, names and acknowledgments for identifying information.")
+
+    def section(key, title, before_refs=True):
+        if key not in marks:
+            add(key, "review" if sparse or not pdf or not profile else "risk",
+                f"Could not locate {title}. Verify the heading and add the required content if missing.")
+            return
+        i, p, numbered = marks[key]
+        location = f"Page {p}" if pdf else "Text"
+        if i + 1 == len(lines) or HEADING.fullmatch(lines[i + 1][1]) or re.match(
+            r"^(?:todo|tbd|placeholder|insert here)\b", lines[i + 1][1], re.I
+        ):
+            add(key, "risk", f"{location}. {title} looks empty or unfinished.")
+        elif before_refs and i > ref:
+            add(key, "review" if key == "ai" else "risk", f"{location}. Move {title} before references to follow author instructions.")
+        elif key == "limitations" and i < marks.get("conclusion", (-1,))[0]:
+            add(key, "review", "Place Limitations after the conclusion. Check whether later content counts toward the page limit.")
+        elif profile == "ICML" and key == "ai" and numbered:
+            add(key, "review", "Make AI Disclosure Statement unnumbered to match the author instructions.")
+        else:
+            if key == "ai" and profile in {"ICML", "CVPR"} and title.lower() not in lines[i][1].lower():
+                add(key, "review", f"{location}. A possible disclosure was found. Confirm the heading matches {title}.")
+            else:
+                add(key, "pass", f"{location}. Located {title}. Verify its substance manually.")
+
+    if profile == "ACL":
+        section("limitations", "Limitations")
+    elif profile == "ICML":
+        section("impact", "Impact Statement")
+        section("ai", "AI Disclosure Statement")
+    elif profile == "ICLR":
+        section("ai", "AI use statement", False)
+    elif profile == "CVPR":
+        section("ai", "LLM Usage Statement", False)
+    elif profile == "NEURIPS":
+        section("checklist", "NeurIPS Paper Checklist", False)
+    add("identity", "manual", "Inspect names, affiliations, self-references, demos, supplements, metadata and figures under the venue's anonymity rules.")
+    add("portal", "manual", "Confirm track, dates, conflicts, originality, authorship, required forms and matching files in the submission portal.")
+    for rule, detail in MANUAL.get(profile, {}).items():
+        add(rule, "manual", detail)
+    return finish()

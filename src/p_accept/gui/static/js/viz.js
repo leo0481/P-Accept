@@ -67,17 +67,17 @@ const DIM_SPECS = Object.freeze([
 
 const DAG_ROW_1 = Object.freeze([
   { id: "preflight", en: "Pre-flight", zh: "预检" },
+  { id: "desk_check", en: "Desk check", zh: "投稿合规" },
   { id: "peers", en: "Peers", zh: "同行检索" },
   { id: "blinding", en: "Blinding", zh: "匿名脱敏" },
   { id: "stage_a", en: "Stage A", zh: "A 独立评" },
   { id: "stage_b", en: "Stage B", zh: "B 列表排" },
-  { id: "sanity", en: "Sanity", zh: "一致校验" },
 ]);
 
 const DAG_ROW_2 = Object.freeze([
+  { id: "sanity", en: "Sanity", zh: "一致校验" },
   { id: "stage_c1", en: "C1 Pros.", zh: "C1 质询" },
   { id: "stage_c2", en: "C2 Def.", zh: "C2 辩护" },
-  { id: "stage_c3", en: "C3 Judge", zh: "C3 终审" },
   { id: "stage_d", en: "Stage D", zh: "D 校准" },
   { id: "stage_2", en: "Stage 2", zh: "二阶 Oral" },
   { id: "pdf_render", en: "PDF Out", zh: "报告导出" },
@@ -1238,27 +1238,21 @@ export function renderPipelineDag(container, stages, opts = {}) {
   };
 
   const edgeG = svgEl("g", {}, svg);
-  for (let i = 0; i < 5; i += 1) {
-    const a1 = nodes1[i];
-    const b1 = nodes1[i + 1];
-    const es1 = edgeStyle(a1.id, b1.id);
-    svgEl(
-      "line",
-      { x1: a1.x + w, y1: row1Y + h / 2, x2: b1.x - 1, y2: row1Y + h / 2, stroke: es1.color, "stroke-width": es1.width, "marker-end": es1.marker },
-      edgeG,
-    );
-    const a2 = nodes2[i];
-    const b2 = nodes2[i + 1];
-    const es2 = edgeStyle(a2.id, b2.id);
-    svgEl(
-      "line",
-      { x1: a2.x + w, y1: row2Y + h / 2, x2: b2.x - 1, y2: row2Y + h / 2, stroke: es2.color, "stroke-width": es2.width, "marker-end": es2.marker },
-      edgeG,
-    );
+  for (const row of [nodes1, nodes2]) {
+    for (let i = 1; i < row.length; i += 1) {
+      const a = row[i - 1];
+      const b = row[i];
+      const style = edgeStyle(a.id, b.id);
+      svgEl(
+        "line",
+        { x1: a.x + w, y1: a.y + h / 2, x2: b.x - 1, y2: b.y + h / 2,
+          stroke: style.color, "stroke-width": style.width, "marker-end": style.marker },
+        edgeG,
+      );
+    }
   }
 
-  // Orthogonal step-down bus from sanity -> stage_c1
-  const busStart = nodes1[5];
+  const busStart = nodes1[nodes1.length - 1];
   const busEnd = nodes2[0];
   const busStyle = edgeStyle(busStart.id, busEnd.id);
   const midBusY = 92;
@@ -1282,7 +1276,7 @@ export function renderPipelineDag(container, stages, opts = {}) {
   }
 
   mountSvg(container, svg);
-  return { svg, metrics: { total: 12, counts } };
+  return { svg, metrics: { total: nodes1.length + nodes2.length, counts } };
 }
 
 function classifySealStatus(audit) {

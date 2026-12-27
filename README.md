@@ -101,6 +101,19 @@ Prefer a guided setup? Run `p-accept gui --port 0 --open --background` for the l
 
 **Before reviewing an unpublished draft**, check your model provider. Automatic selection can use a configured API and consume paid quota. Blinding happens locally, but a cloud evaluator receives manuscript content, which can include page images. You can select a provider explicitly with `--model`.
 
+### Check submission requirements
+
+```bash
+p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft.pdf --out checks.json
+p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
+```
+
+This local check needs no model or reference papers. It detects possible problems and lists items only the authors can confirm. The profile uses the target venue even with cross-venue references. See [coverage, policies and limitations](docs/submission-checks.md).
+
+`evaluate` runs the check automatically. ACL defaults to long. Add `--paper-type short` for ACL short papers or `--paper-type other` for tracks outside the covered calls. Add `--strict-desk` to stop on high-risk findings before model calls. A page maximum no longer creates a minimum.
+
+The existing clarity ranking now reads up to 4,000 characters of each blinded opening and suggests specific edits. It falls back to the dossiers if an opening is unavailable. Treat the rank as a comparison within this group. It does not certify the quality of the entire manuscript.
+
 ### Check your figures
 
 ```bash
@@ -138,7 +151,7 @@ Kinetix ranked second for novelty but closer to fifth for experiments. The [revi
 | Mode | Papers compared with your draft | How it works |
 |---|---:|---|
 | **Save** (`save`) | 10 | One run for all six dimensions |
-| **Standard** (`standard`) | 10 | Three runs for all six dimensions, plus extra checks on the reference papers |
+| **Standard** (`standard`) | 10 | Three runs for all six dimensions |
 | **Min** (`min`) | 6 | The same review schedule as Save, with a smaller comparison group |
 
 Ask your agent to use **Min** for a first look or add `--token-mode standard` for a more thorough check. Actual token use depends on the papers, model, and cache. Strong submissions can trigger a second comparison with award or oral papers. Add `--no-oral` to skip it.
@@ -149,7 +162,7 @@ Ask your agent to use **Min** for a first look or add `--token-mode standard` fo
 
 1. **Find comparable papers.** P-Accept searches 66,663 paper records across 22 conferences and retrieves available PDFs. Preview the matches with `p-accept search-peers --candidate ./draft.pdf --venue ICLR --year 2027`.
 2. **Blind the review.** The program removes identifying cues, checks for remaining identifiers, and shuffles the papers. The evaluator reviews the supplied material without web search.
-3. **Rank and challenge.** Reviewers compare papers in different orders, check selected pairs in both directions, and look for evidence that supports or rules out serious objections.
+3. **Rank and challenge.** Reviewers rank blinded papers. A separate challenge and evidence check covers the candidate. The six-axis profile retains veto resistance. The default probability uses listwise rankings.
 4. **Estimate acceptance.** P-Accept combines the comparisons with historical review data and the venue's acceptance rate. The report includes an uncertainty interval.
 
 ### Choosing a reference pool for ICML 2027
@@ -176,6 +189,8 @@ p-accept evaluate --candidate ./draft.pdf --refs-dir ./accepted_papers \
 The comparison papers change with the field. The novelty prompt is shared across disciplines, so check whether its reasoning fits your field.
 
 ## How reliable is it?
+
+The historical results below predate the removal of pairwise judging and the opening-based clarity comparison.
 
 In the opening figure, the left panel shows GPT-6.2-Sol estimates for 60 ICLR papers. Each dot in the middle is one of those papers, ranked by both Sol and Astra. The right panel compares direct GPT-6.2-Sol scores with the P-Accept ensemble on the same 45 accepted architecture papers. The chart below averages the two evaluators’ estimates for the 60 ICLR papers.
 

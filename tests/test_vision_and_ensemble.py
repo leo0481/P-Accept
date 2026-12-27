@@ -638,18 +638,16 @@ def test_pipeline_and_stage2_propagate_ensemble_and_vision(tmp_path: Path, monke
     assert all(imgs for imgs in eval_a.stage_a_images)
     assert all(imgs is None for imgs in eval_b.stage_a_images)
 
-    # 2. Both models ran Stage C pairwise + triangle duels in BOTH Stage 1 and Stage 2 ((6 + 2) each per stage = 16 total)
-    assert eval_a.pairwise_calls == 16
-    assert eval_b.pairwise_calls == 16
+    # Neither ensemble member should receive a judge call for either cohort.
+    assert eval_a.pairwise_calls == eval_b.pairwise_calls == 0
 
     payload = json.loads(out_pdf.with_suffix(".json").read_text(encoding="utf-8"))
     # Protocol receipt records vision=True since primary model actually used vision
     assert payload["protocol_audit"]["vision"] is True
     # Stage A veto/champion aggregated across both models ('major'+'weak' + 'none'+'best_paper_caliber' -> 'minor'+'solid')
     assert payload["calibration"]["positioning"]["veto_capped"] is False
-    # Stage C pairwise merged across BOTH models: 1.0 win rate + 0.0 win rate -> 0.5
-    assert payload["pairwise"]["model"] == "codex-cli:model-a + claude-cli:model-b"
-    assert payload["pairwise"]["pw_win_rate"] == pytest.approx(0.5)
+    assert "pairwise" not in payload
+    assert len(payload["technical_reviews"]) == 2
     assert payload["ranking"]["model"] == "codex-cli:model-a + claude-cli:model-b"
     assert payload["ranking"]["dim_percentiles"]["overall"] == pytest.approx(0.8)
 
@@ -658,7 +656,7 @@ def test_pipeline_and_stage2_propagate_ensemble_and_vision(tmp_path: Path, monke
     assert oral_res["status"] == "scored"
     assert len(oral_res["ensemble_rankings"]) == 2
     assert oral_res["ranking"]["model"] == "codex-cli:model-a + claude-cli:model-b"
-    assert oral_res["pairwise"]["model"] == "codex-cli:model-a + claude-cli:model-b"
+    assert not oral_res.get("pairwise")
     assert oral_res["overall_percentile"] == pytest.approx(0.8)
 
     # 3. Verify vision=False in protocol receipt when NO active model supports vision

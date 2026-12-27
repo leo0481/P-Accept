@@ -30,8 +30,8 @@ const OFFICIAL_VIDEOS = [
 ];
 
 const STAGE_ORDER = [
-  "preflight", "peers", "blinding", "stage_a", "stage_b", "sanity",
-  "stage_c1", "stage_c2", "stage_c3", "stage_d", "stage_2", "pdf_render",
+  "preflight", "desk_check", "peers", "blinding", "stage_a", "stage_b", "sanity",
+  "stage_c1", "stage_c2", "stage_d", "stage_2", "pdf_render",
 ];
 
 const state = {
@@ -69,6 +69,7 @@ const state = {
     refYear: "",
     acceptRate: "",
     mainPageLimit: "",
+    paperType: "main",
     refSelection: "topic_matched",
     refTopic: "",
     tokenMode: "save",
@@ -80,8 +81,6 @@ const state = {
     lang: "en",
     vision: true,
     pairwise: true,
-    swapPairwise: true,
-    pairwiseAlpha: 0.35,
     noiseScaling: true,
     oral: true,
     oralK: "",
@@ -603,6 +602,7 @@ function buildEvalRequest({ allowProtocol = null, allowWeak = null } = {}) {
     ref_topic: f.refTopic.trim(),
     ref_selection: f.refSelection,
     accept_rate: f.acceptRate !== "" ? Number(f.acceptRate) : null,
+    paper_type: f.paperType,
     main_page_limit: f.mainPageLimit !== "" ? Number(f.mainPageLimit) : null,
     token_mode: f.tokenMode,
     k: f.k !== "" ? Number(f.k) : null,
@@ -613,8 +613,6 @@ function buildEvalRequest({ allowProtocol = null, allowWeak = null } = {}) {
     lang: f.lang || "en",
     vision: Boolean(f.vision),
     pairwise: Boolean(f.pairwise),
-    swap_pairwise: Boolean(f.swapPairwise),
-    pairwise_alpha: Number(f.pairwiseAlpha),
     noise_scaling: Boolean(f.noiseScaling),
     oral: Boolean(f.oral),
     oral_k: f.oralK !== "" ? Number(f.oralK) : null,
@@ -638,6 +636,7 @@ function buildCliPreviewString() {
   const parts = ["p-accept", "evaluate"];
   parts.push("--candidate", state.candidate ? state.candidate.name : "<paper.pdf>");
   parts.push("--venue", activeVenueName());
+  if (f.paperType === "short") parts.push("--paper-type", "short");
   if (f.year) parts.push("--year", String(f.year));
   const refs = referenceSelection();
   if (refs.ref_venue) parts.push("--ref-venue", refs.ref_venue);
@@ -654,7 +653,6 @@ function buildCliPreviewString() {
   if (f.refTopic.trim()) parts.push("--ref-topic", f.refTopic.trim());
   if (!f.vision) parts.push("--no-vision");
   if (!f.pairwise) parts.push("--no-pairwise");
-  if (!f.swapPairwise) parts.push("--no-swap-pairwise");
   if (!f.noiseScaling) parts.push("--no-noise-scaling");
   if (!f.oral) parts.push("--no-oral");
   if (f.oralK !== "") parts.push("--oral-k", String(f.oralK));
@@ -853,16 +851,22 @@ async function registerCandidatePath(rawPath) {
   }
 }
 
+let pageCheckSequence = 0;
 async function runPageCheck() {
   if (!state.candidate) return;
+  const tag = ++pageCheckSequence;
   try {
-    state.pageCheckResult = await api.pageCheck(state.candidate.id, {
+    const result = await api.pageCheck(state.candidate.id, {
       venue: activeVenueName(),
       year: state.form.year ? Number(state.form.year) : null,
+      paper_type: state.form.paperType,
       main_page_limit: state.form.mainPageLimit !== "" ? Number(state.form.mainPageLimit) : null,
     });
+    if (tag !== pageCheckSequence) return;
+    state.pageCheckResult = result;
     renderConfigure();
   } catch (err) {
+    if (tag !== pageCheckSequence) return;
     state.pageCheckResult = { status: "error", message: err.message };
     renderConfigure();
   }
@@ -1450,7 +1454,10 @@ function buildManuscriptSection() {
     const pc = state.pageCheckResult;
     const tone = pc.will_reject || pc.status === "error" ? "error" : (pc.status === "warn" ? "warn" : "ok");
     const detail = pc.limit && pc.main_body_pages != null ? ` (${t("mainBodyLabel")}: ${pc.main_body_pages} / ${t("limitLabel")}: ${pc.limit})` : "";
-    pcBanner = el("div", { class: `banner ${tone}`, text: `${pc.message || pc.status}${detail}` });
+    pcBanner = el("div", {}, [
+      el("div", { class: `banner ${tone}`, text: `${pc.message || pc.status}${detail}` }),
+      pc.desk_check ? deskFindings(pc.desk_check) : null,
+    ]);
   }
 
   const specimenBadge = state.candidate
@@ -1491,6 +1498,7 @@ function buildVenueSection() {
         id: "sel-venue",
         onchange: (ev) => {
           state.form.venue = ev.target.value;
+          state.form.paperType = "main";
           if (state.refMode === "other_preset") {
             state.refMode = "preset";
             state.form.otherPresetKey = "";
@@ -1515,6 +1523,18 @@ function buildVenueSection() {
         onchange: (ev) => commitYearInput(ev.target.value),
       }),
     ]),
+    vName.toUpperCase() === "ACL" ? el("div", { class: "field" }, [
+      el("label", { for: "sel-paper-type", text: t("paperType") }),
+      el("select", { id: "sel-paper-type", onchange: (ev) => {
+        state.form.paperType = ev.target.value;
+        state.preflight = null;
+        runPageCheck();
+        updateCliPreviewDom();
+      } }, [
+        el("option", { value: "main", text: t("longPaper"), selected: state.form.paperType !== "short" }),
+        el("option", { value: "short", text: t("shortPaper"), selected: state.form.paperType === "short" }),
+      ]),
+    ]) : null,
     state.form.venue === "__custom__" ? el("div", { class: "field field-span-2" }, [
       el("label", { for: "inp-custom-venue", text: t("labelCustomVenue") }),
       el("input", {
@@ -1841,13 +1861,11 @@ function buildAdvancedDetails() {
       el("div", { style: "display:grid; gap:8px; margin-bottom:12px;" }, [
         chk("vision", "optVision"),
         chk("pairwise", "optPairwise"),
-        chk("swapPairwise", "optSwapPairwise"),
         chk("noiseScaling", "optNoiseScaling"),
         chk("oral", "optOral"),
         chk("useCache", "optUseCache"),
       ]),
       el("div", { class: "field-grid-3" }, [
-        numField("pairwiseAlpha", "labelPairwiseAlpha", { step: "0.05", min: "0", max: "1" }),
         numField("k", "labelKOverride", { min: "2", max: "30", placeholder: "Auto" }),
         numField("permutations", "labelMOverride", { min: "1", max: "9", placeholder: "Auto" }),
         numField("oralK", "labelOralK", { min: "2", max: "20", placeholder: "Auto" }),
@@ -2047,6 +2065,12 @@ function renderReport() {
     buildVerdictCard(p),
     p.provisional_top ? el("p", { class: "panel-section", text: t("provisionalIclr") }) : null,
     buildDiagnosticsCard(p),
+    p.ranking?.clarity_feedback?.length ? el("section", { class: "panel-section" }, [
+      el("h2", { class: "section-title", text: t("writingEdits") }),
+      el("p", { text: t("writingLimit") }),
+      ...p.ranking.clarity_feedback.map(text => el("p", { text })),
+    ]) : null,
+    p.desk_check ? deskFindings(p.desk_check) : null,
     buildReceiptAndSanityCard(p),
     (p.pairwise && Array.isArray(p.pairwise.anchor_details) && p.pairwise.anchor_details.length) ? buildPairwiseCard(p.pairwise) : null,
     p.oral_comparison ? buildStage2Card(p.oral_comparison) : null,
@@ -2135,6 +2159,16 @@ function statCell(label, val) {
   return el("div", { class: "stat-cell" }, [
     el("div", { class: "stat-cell-label", text: label }),
     el("div", { class: "stat-cell-val num", text: val }),
+  ]);
+}
+
+function deskFindings(desk) {
+  const visible = ["blocked", "risk", "review", "manual"].flatMap(level =>
+    desk.checks.filter(check => check.status === level)
+  );
+  return el("details", { class: "panel-section", open: Boolean(desk.counts.risk) }, [
+    el("summary", { text: t("deskReview") + " · " + desk.paper_type }),
+    ...visible.map(check => el("p", { text: check.status + " · " + check.detail })),
   ]);
 }
 

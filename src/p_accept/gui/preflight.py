@@ -58,7 +58,7 @@ class PreflightService:
             cand_path,
             venue=req.venue,
             year=req.year,
-            main_page_limit=eff_limit,
+            main_page_limit=eff_limit, paper_type=req.paper_type,
         )
 
         warnings = _collect_warnings(req, model_info=model_info, page_check=page_check, resolved_model=resolved_model)
@@ -89,7 +89,7 @@ class PreflightService:
                 "noise_ratio_v": noise_v if req.noise_scaling else None,
                 "n_reviewers": n_rev if req.noise_scaling else None,
                 "arbuzov_gamma": compute_arbuzov_gamma(noise_v, n_rev) if req.noise_scaling else 1.0,
-                "main_body_page_limit": eff_limit,
+                "main_body_page_limit": page_check.get("limit") or eff_limit,
             },
             "page_check": page_check,
             "resolved_model": resolved_model,
@@ -181,6 +181,8 @@ def _build_cli_preview(
         cmd += ["--ref-selection", req.ref_selection]
     if req.accept_rate is not None:
         cmd += ["--accept-rate", f"{req.accept_rate:.4g}"]
+    if req.paper_type != "main":
+        cmd += ["--paper-type", req.paper_type]
     if req.main_page_limit is not None:
         cmd += ["--main-page-limit", str(req.main_page_limit)]
     if req.token_mode != "save":
@@ -201,10 +203,6 @@ def _build_cli_preview(
         cmd.append("--no-vision")
     if not req.pairwise:
         cmd.append("--no-pairwise")
-    if not req.swap_pairwise:
-        cmd.append("--no-swap-pairwise")
-    if req.pairwise_alpha != 0.35:
-        cmd += ["--pairwise-alpha", f"{req.pairwise_alpha:.3g}"]
     if not req.noise_scaling:
         cmd.append("--no-noise-scaling")
     if not req.oral:

@@ -1,7 +1,7 @@
 """Host-subagent offline task bridge for GUI agents without local CLI or API credentials.
 
 Exports zero-leakage blinded prompts and masked page montages for one pipeline wave
-(Stage A dossiers, Stage B rankings, or Stage C pairwise duels), pauses with exit code 3,
+(Stage A dossiers, Stage B rankings, or Stage C candidate challenges and responses), pauses with exit code 3,
 and ingests validated JSON responses into CheckpointStore so the host agent can run
 each task in a fresh, isolated subagent without exposing file paths or peer identities.
 """
@@ -198,7 +198,7 @@ def export_subagent_tasks(
         "model_spec": model_spec,
         "checkpoint_path": str(Path(checkpoint_path).resolve()),
         "offline_rules": [
-            "Prefer a single background `run_workflow` script (Semaphore(3~4), A -> B -> C1 -> C2 -> C3 -> finalize, disk validation) when `run_workflow` is available; never manually loop `invoke_subagent` in the main chat turn.",
+            "Prefer a single background `run_workflow` script (Semaphore(3~4), A -> B -> C1 -> C2 -> finalize, disk validation) when `run_workflow` is available; never manually loop `invoke_subagent` in the main chat turn.",
             "Without `run_workflow`, advise `/compact` or a new conversation first if context is heavy, then run bounded batches of <= 3-4 isolated subagents with no shared history.",
             "Do NOT pass candidate filenames, reference titles, refs_dir paths, or sealed manifests to subagents.",
             "Subagents MUST NOT use web search, browsing, or read any workspace files other than the task's listed masked image_paths.",

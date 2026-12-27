@@ -16,7 +16,6 @@ STAGE_NAME_MAP: dict[str, str] = {
     "stage_c_prosecutor": "stage_c1",
     "stage_c_defender": "stage_c2",
     "stage_c_isolated_pd": "stage_c1",
-    "stage_c": "stage_c3",
 }
 
 ACTIVE_POLL_S = 0.5

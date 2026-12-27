@@ -414,7 +414,7 @@ def test_end_to_end_cli_v4_ruler_stage_b_c_decoupling_and_host_subagent(tmp_path
     resp2_path.write_text(json.dumps(resp2), encoding="utf-8")
     assert submit_subagent_results(sub_dir / "tasks.json", resp2_path) == 18
 
-    for expected_stage, expected_count in [("stage_c_isolated_pd", 4), ("stage_c_isolated_pd", 4), ("stage_c", 6), ("stage_c", 2)]:
+    for expected_stage, expected_count in [("stage_c_isolated_pd", 1), ("stage_c_isolated_pd", 1)]:
         assert cli_mod.cmd_evaluate(parser.parse_args(sub_argv)) == EXIT_SUBAGENT_PENDING
         bundle3 = json.loads((sub_dir / "tasks.json").read_text(encoding="utf-8"))
         assert bundle3["stage"] == expected_stage
@@ -451,17 +451,17 @@ def test_end_to_end_cli_v4_ruler_stage_b_c_decoupling_and_host_subagent(tmp_path
     payload = json.loads(out_sub.with_suffix(".json").read_text(encoding="utf-8"))
     assert payload["prompt_version"] == "v4_1"
     assert payload["ranking"]["has_rel_scores"] is False
-    assert payload["pairwise"]["has_margin_scale"] is False
+    assert "pairwise" not in payload and payload["technical_reviews"]
     assert payload["calibration"]["p_oracle"] > 0.5
     md = out_sub.read_text(encoding="utf-8")
     assert "Stage A Factual Skeleton Audit (`v4_1`)" in md
     assert "Cohort-Anchored Relative Score Z-Score" not in md
-    assert "scoreless binary adjudication" in md
+    assert "Technical checks" in md
     html_out = build_report_html(payload)
     duel_heads = re.findall(r'<div class="duel-head">.*?</div>', html_out, flags=re.S)
-    assert duel_heads and all("(-" not in dh and "(+" not in dh for dh in duel_heads)
+    assert not duel_heads
 
-    # 2) Internal v4_ruler pipeline keeps Stage C anchor selection invariant to Stage B rank flips
+    # 2) Legacy v4_ruler pipeline no longer starts Stage C even after rank flips
     from p_accept.fetchers import load_local_pdf_dir
 
     cand_raw = cli_mod._load_candidate(cand_pdf)
@@ -523,8 +523,8 @@ def test_end_to_end_cli_v4_ruler_stage_b_c_decoupling_and_host_subagent(tmp_path
             workers=1,
             ckpt=None,
         )
-        assert pw_res is not None
-        return pw_res.anchor_keys
+        assert pw_res is None
+        return []
 
     anchors_a = _run_api_with_flip(False, tmp_path / "flip_false.md")
     anchors_b = _run_api_with_flip(True, tmp_path / "flip_true.md")

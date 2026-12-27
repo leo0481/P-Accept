@@ -138,6 +138,7 @@ class EvaluationRequest:
     ref_selection: str = "topic_matched"
     accept_rate: float | None = None
     main_page_limit: int | None = None
+    paper_type: str = "main"
     token_mode: str = "save"
     k: int | None = None
     permutations: int | None = None
@@ -193,6 +194,9 @@ class EvaluationRequest:
             raise GuiError(400, "INVALID_FIELD", "pairwise_alpha must be a number", field="pairwise_alpha")
 
         venue = _require_str(raw, "venue")
+        paper_type = _opt_str(raw, "paper_type") or "main"
+        if paper_type not in (("main", "short", "long", "other") if venue.upper() == "ACL" else ("main", "other")):
+            raise GuiError(400, "INVALID_FIELD", "Invalid paper type for venue", field="paper_type")
         year = _opt_int(raw, "year", (1990, 2100))
         ref_venue = _opt_str(raw, "ref_venue")
         ref_year = _opt_int(raw, "ref_year", (1990, 2100))
@@ -213,6 +217,7 @@ class EvaluationRequest:
             ref_topic=_require_str(raw, "ref_topic", allow_empty=True) if "ref_topic" in raw else "",
             ref_selection=_choice(raw, "ref_selection", _REF_SELECTIONS, "topic_matched"),
             accept_rate=_opt_float(raw, "accept_rate", (0.0, 1.0), strict=True),
+            paper_type=paper_type,
             main_page_limit=_opt_int(raw, "main_page_limit", (1, 100)),
             token_mode=_choice(raw, "token_mode", TOKEN_MODES, "save"),
             k=_opt_int(raw, "k", (1, 50)),

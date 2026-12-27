@@ -90,18 +90,15 @@ def test_provisional_stage2_never_borrows_other_tiers(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(("option", "source", "year"), [([], "ICML", 2026), (["--ref-venue", "ICLR"], "ICLR", 2027)])
 def test_one_icml_report_with_selected_peers(tmp_path, monkeypatch, option, source, year):
-    calls = []
-    def load(path):
-        calls.append(path)
-        return RawPaper("draft", "Short draft", "Abstract", metadata={"main_body_pages": 2})
-    monkeypatch.setattr(cli, "_load_candidate", load)
-    out = tmp_path / "report.pdf"
-    args = ["evaluate", "--candidate", "short.pdf", "--venue", "ICML", "--year", "2027",
-            "--out", str(out), "--no-pdf"]
-    assert cli.main(args + option) == 0
-    assert calls == [Path("short.pdf")]
-    assert {p.name for p in tmp_path.iterdir()} == {"report.json", "report.md"}
-    r = json.loads(out.with_suffix(".json").read_text())
+    from test_missing_pairwise_weights import _evaluate
+
+    # Catalog identity matching is covered separately. Use the same synthetic peers in each arm.
+    monkeypatch.setattr(cli, "_catalog_peers", lambda candidates, *_: candidates)
+    rc, created, out = _evaluate(tmp_path, monkeypatch, ["--venue", "ICML", "--year", "2027"] + option)
+    assert rc == 0 and created
+    r = json.loads(out.read_text())
+    assert r["desk_check"]["profile"] == "ICML"
+    assert r["desk_check"]["counts"]["risk"] >= 1
     assert (r["venue"], r["year"]) == ("ICML", 2027)
     assert (r["ref_venue"], r["ref_year"]) == (source, year)
     assert r["protocol_audit"]["ref_venue"] == source
@@ -110,7 +107,7 @@ def test_one_icml_report_with_selected_peers(tmp_path, monkeypatch, option, sour
     assert r["calibration"]["venue_accept_rate"] == pi
     assert r["venue_noise_info"] == {"noise_ratio_v": noise, "n_reviewers": reviewers}
     assert f"{source} {year}" in out.with_suffix(".md").read_text()
-    # Page-limit rejection skips Stage 2, so the Stage-2 provisional proxy notice must not appear.
+    # Stage 2 was disabled, so the provisional notice must not appear.
     assert "provisional_top" not in r
     assert "provisional Best Paper" not in build_report_html(r)
     assert "暂定参照" not in build_report_html(r, lang="zh")

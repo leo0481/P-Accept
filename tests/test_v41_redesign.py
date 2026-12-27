@@ -386,18 +386,17 @@ def test_v41_cli_e2e_triggered_isolated_c_mock(tmp_path: Path, monkeypatch) -> N
     assert cli_mod.cmd_evaluate(parser.parse_args(mock_argv)) == 0
     mock_payload = json.loads(out_mock.with_suffix(".json").read_text(encoding="utf-8"))
     assert mock_payload["prompt_version"] == "v4_1"
-    assert mock_payload["pairwise"]["escalated"] is True
-    assert any("value_credibility_gap" in r for r in mock_payload["pairwise"]["escalation_reasons"])
-    assert "diagnostic_edge" in mock_payload["pairwise"]["cycle_diagnostics"]
-    assert mock_payload["pairwise"]["pw_win_rate"] == pytest.approx(1.0)
+    assert "pairwise" not in mock_payload and "p_pairwise" not in mock_payload["calibration"]
+    assert mock_payload["technical_reviews"][0]["resolutions"][0]["verification_status"] == "supported"
+    assert mock_payload["protocol_audit"]["scoring"] == "listwise"
     assert "expected_scientific_contribution" in mock_payload["calibration"]
     md_txt = out_mock.read_text(encoding="utf-8")
     assert "Stage A Factual Skeleton Audit (`v4_1`)" in md_txt
     assert "+18.0% (+7.4 tok/s) at equal VRAM" in md_txt
-    assert "Context-Isolated 3-Step Arbitration" in md_txt
+    assert "Technical checks" in md_txt and "Proven on real hardware." in md_txt
 
 
-def test_v41_cli_e2e_host_subagent_conflict_escalation(tmp_path: Path) -> None:
+def test_v41_cli_e2e_host_candidate_verification(tmp_path: Path) -> None:
     cand_pdf, refs_dir = _make_v41_cohort(tmp_path)
     parser = cli_mod.build_parser()
 
@@ -443,7 +442,7 @@ def test_v41_cli_e2e_host_subagent_conflict_escalation(tmp_path: Path) -> None:
     (tmp_path / "r2.json").write_text(json.dumps(r2), encoding="utf-8")
     assert submit_subagent_results(sub_dir / "tasks.json", tmp_path / "r2.json") == 18
 
-    for expected_stage, expected_count in [("stage_c_isolated_pd", 4), ("stage_c_isolated_pd", 4), ("stage_c", 6), ("stage_c", 2)]:
+    for expected_stage, expected_count in [("stage_c_isolated_pd", 1), ("stage_c_isolated_pd", 1)]:
         assert cli_mod.cmd_evaluate(parser.parse_args(sub_argv)) == EXIT_SUBAGENT_PENDING
         b = json.loads((sub_dir / "tasks.json").read_text(encoding="utf-8"))
         assert b["stage"] == expected_stage and len(b["tasks"]) == expected_count
@@ -872,8 +871,7 @@ def test_v41_stratified_anchors_exact_ci_and_pre_escalation_skip(tmp_path: Path,
             "--token-mode", "standard", "--prompt-version", "v4_1", "--model", "mock:gpt-6.2-sol", "--no-cache", "--no-pdf", "--out", str(out),
         ])
     ) == 0
-    # 3 anchors * 2 directions + 1*2 diagnostic triangle = 8 isolated Judge calls (NO 6 redundant pre-escalation calls)
-    assert judge_calls["pros"] == 4 and judge_calls["def"] == 4 and judge_calls["judge"] == 8
+    assert judge_calls == {"pros": 1, "def": 1, "judge": 0}
 
 
 def test_presets_award_and_featured_floor(tmp_path: Path, monkeypatch) -> None:
@@ -1164,7 +1162,7 @@ def test_v41_hermite_toy_guard_continuity_and_mc_propagation() -> None:
     assert res_oo["toy_guard_factor"] < 0.5
 
 
-def test_v41_cli_always_runs_full_3step_stage_c_even_without_conflict(tmp_path: Path, monkeypatch) -> None:
+def test_v41_cli_checks_candidate_only_even_without_conflict(tmp_path: Path, monkeypatch) -> None:
     """Even with zero V/H gap and 100% swap consistency, p-accept evaluate runs full C1->C2->C3 + triangle."""
     cand_pdf, refs_dir = _make_v41_cohort(tmp_path)
     calls = {"pros": 0, "def": 0, "judge": 0}
@@ -1231,11 +1229,9 @@ def test_v41_cli_always_runs_full_3step_stage_c_even_without_conflict(tmp_path: 
     ) == 0
     payload = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
     assert payload["prompt_version"] == "v4_1"
-    assert payload["pairwise"]["escalated"] is True
-    assert "v41_full_3step_arbitration" in payload["pairwise"]["escalation_reasons"]
-    assert any("stage_b_c_disagreement" in r for r in payload["pairwise"]["escalation_reasons"])
-    assert "diagnostic_edge" in payload["pairwise"]["cycle_diagnostics"]
-    assert calls == {"pros": 4, "def": 4, "judge": 8}
+    assert "pairwise" not in payload
+    assert "veto_resistance" in payload["ranking"]["dim_percentiles"]
+    assert calls == {"pros": 1, "def": 1, "judge": 0}
 
 
 def test_v41_hardening_prefixed_appendix_drop_defender_completeness_and_calibrator_guard(tmp_path: Path) -> None:
@@ -1436,6 +1432,12 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
                 blocks.append((aid, sc))
             order = [a for a, _ in sorted(blocks, key=lambda x: (-x[1], x[0]))]
             out = {"ranking": order}
+            if "clarity_feedback" in usr_p:
+                assert usr_p.count("Original opening (truncated, evidence only)") == len(order)
+                out["clarity_feedback"] = {
+                    aid: ("Improve the candidate transition." if "CAND_HBM_TOK" in chunk else "Private peer note.")
+                    for (aid, _), chunk in zip(blocks, usr_p.split("[Paper_")[1:])
+                }
             if "OVERALL MERIT" in usr_p:
                 out["brief_rationales"] = {order[0]: "Top peer."}
             return EvalResponse(model=self.model, provider=self.provider, raw_text="{}", parsed=out)
@@ -1458,22 +1460,26 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
             assert rc == 0
             payload = json.loads(out_p.with_suffix(".json").read_text(encoding="utf-8"))
             results_by_mode[(cand_label, mode)] = payload
+            assert payload["ranking"]["clarity_source"] == "opening"
+            assert set(payload["ranking"]["clarity_feedback"]) == {"Improve the candidate transition."}
+            assert "Private peer note" not in json.dumps(payload)
+            assert "Improve the candidate transition." in out_p.read_text()
             if mode == "standard":
-                assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (11, 18, 4, 4, 8)
+                assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (11, 18, 1, 1, 0)
                 assert ev.stage_a_order[0] == "CAND"
-                assert "diagnostic_edge" in payload["pairwise"]["cycle_diagnostics"]
+                assert "pairwise" not in payload and len(payload["technical_reviews"]) == 1
                 assert payload["protocol_audit"]["compliant"] is True
                 assert list(payload["ranking"]["dim_percentiles"]) == list(ranking_mod.DIMENSIONS_V2)
             elif mode == "save":
                 from collections import Counter
 
-                assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (11, 6, 1, 1, 6)
+                assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (11, 6, 1, 1, 0)
                 assert Counter(ev.stage_b_dims) == {
                     "overall": 1, "novelty": 1, "methodology": 1, "experiments": 1, "clarity": 1, "veto_resistance": 1
                 }
                 assert ev.stage_a_order[0] == "CAND"
                 assert ev.c1_targets == ["CAND"]
-                assert payload["pairwise"]["cycle_diagnostics"] == {}
+                assert "pairwise" not in payload and payload["protocol_audit"]["candidate_verification"]
                 assert payload["protocol_audit"]["compliant"] is True
                 assert payload["protocol_audit"]["token_mode"] == "save"
                 assert payload["protocol_audit"]["permutations"] == 1
@@ -1483,14 +1489,13 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
             else:
                 from collections import Counter
 
-                assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (7, 6, 1, 1, 6)
+                assert (ev.stage_a, ev.stage_b, ev.c1, ev.c2, ev.c3) == (7, 6, 1, 1, 0)
                 assert Counter(ev.stage_b_dims) == {
                     "overall": 1, "novelty": 1, "methodology": 1, "experiments": 1, "clarity": 1, "veto_resistance": 1
                 }
                 assert ev.stage_a_order[0] == "CAND"
                 assert ev.c1_targets == ["CAND"]
-                assert payload["pairwise"]["cycle_diagnostics"] == {}
-                assert payload["pairwise"]["stratum_sizes"] == [2, 2, 2]
+                assert "pairwise" not in payload and payload["protocol_audit"]["candidate_verification"]
                 assert payload["protocol_audit"]["token_mode"] == "min"
                 assert payload["protocol_audit"]["permutations"] == 1
                 assert payload["protocol_audit"]["k_refs"] == 6
@@ -1523,7 +1528,7 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
     ) == 0
     def_payload = json.loads(out_def.with_suffix(".json").read_text(encoding="utf-8"))
     assert def_payload["token_mode"] == "save"
-    assert (ev_def.stage_a, ev_def.stage_b, ev_def.c1, ev_def.c2, ev_def.c3) == (11, 6, 1, 1, 6)
+    assert (ev_def.stage_a, ev_def.stage_b, ev_def.c1, ev_def.c2, ev_def.c3) == (11, 6, 1, 1, 0)
     assert Counter(ev_def.stage_b_dims) == {
         "overall": 1, "novelty": 1, "methodology": 1, "experiments": 1, "clarity": 1, "veto_resistance": 1
     }
@@ -1551,7 +1556,7 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
         "--no-pdf", "--out", str(out_sub),
     ]
     for expected_stage, expected_count in [
-        ("stage_a_v41", 11), ("stage_b", 6), ("stage_c_isolated_pd", 1), ("stage_c_isolated_pd", 1), ("stage_c", 6)
+        ("stage_a_v41", 11), ("stage_b", 6), ("stage_c_isolated_pd", 1), ("stage_c_isolated_pd", 1)
     ]:
         assert cli_mod.cmd_evaluate(parser.parse_args(sub_argv)) == EXIT_SUBAGENT_PENDING
         b = json.loads((sub_dir / "tasks.json").read_text(encoding="utf-8"))
@@ -1618,8 +1623,8 @@ def test_v41_save_and_min_modes_e2e_and_cross_validation(tmp_path: Path, monkeyp
     assert s2_payload["oral_comparison"]["k_refs"] == 6
     assert s2_payload["oral_comparison"]["ranking"]["n_permutations"] == 1
     assert list(s2_payload["oral_comparison"]["ranking"]["dim_percentiles"]) == list(ranking_mod.DIMENSIONS_V2)
-    # Stage 1 (7+6+1+1+6=21) + Stage 2 (7+6+1+1+6=21) = 42 calls total
-    assert (ev_s2.stage_a, ev_s2.stage_b, ev_s2.c1, ev_s2.c2, ev_s2.c3) == (14, 12, 2, 2, 12)
+    # With caching off, both cohorts run 7 assessments, 6 rankings and 2 candidate checks.
+    assert (ev_s2.stage_a, ev_s2.stage_b, ev_s2.c1, ev_s2.c2, ev_s2.c3) == (14, 12, 2, 2, 0)
 
 
 def test_v41_active_dims_validation() -> None:
@@ -1833,8 +1838,8 @@ def test_v41_explicit_unique_charge_ids() -> None:
         })
 
 
-def test_step1_page_limit_pinning_and_direct_reject(tmp_path: Path, monkeypatch) -> None:
-    """Step 1 pins main_body_page_limit into venue_meta.json and rejects < limit - 2 at 0 LLM tokens."""
+def test_step1_page_limit_pinning_and_no_invented_minimum(tmp_path: Path, monkeypatch) -> None:
+    """Pin the maximum without imposing an invented minimum."""
     from p_accept.blind import count_main_body_pages_from_pages
 
     # Build a 7-page PDF with 4 pages of main body, Impact Statement + References at p.4 bottom, and p.6-7 Appendix
@@ -1864,7 +1869,7 @@ def test_step1_page_limit_pinning_and_direct_reject(tmp_path: Path, monkeypatch)
     src_refs = tmp_path / "src_refs"
     src_refs.mkdir()
     for i in range(10):
-        _make_v41_pdf(src_refs / f"peer_{i:02d}.pdf", f"Peer {i}\nPEER_TOK_{i:02d} sampled ranks.", n_pages=8)
+        _make_v41_pdf(src_refs / f"peer_{i:02d}.pdf", f"Peer {i}\nPEER_TOK_{i:02d} Main body argument and theorem setup. Substantive content.", n_pages=8)
     refs_dir = tmp_path / "refs_icml"
     parser = cli_mod.build_parser()
     assert cli_mod.cmd_fetch_refs(
@@ -1873,36 +1878,16 @@ def test_step1_page_limit_pinning_and_direct_reject(tmp_path: Path, monkeypatch)
     assert (refs_dir / "venue_meta.json").is_file()
     assert json.loads((refs_dir / "venue_meta.json").read_text(encoding="utf-8"))["main_body_page_limit"] == 8
 
-    # Direct reject BEFORE Stage A/B/C: create_evaluator must NEVER be called
-    def _fail_if_called(*_a, **_kw):
-        raise AssertionError("Evaluator must not be called when main_body_pages < limit - 2")
-
-    monkeypatch.setattr(cli_mod, "create_evaluator", _fail_if_called)
-    out_rej = tmp_path / "short_reject.md"
-    assert cli_mod.cmd_evaluate(
-        parser.parse_args([
-            "evaluate", "--candidate", str(short_main_pdf), "--refs-dir", str(refs_dir),
-            "--venue", "ICML", "--year", "2026", "--no-pdf", "--out", str(out_rej),
-        ])
-    ) == 0
-    rej_payload = json.loads(out_rej.with_suffix(".json").read_text(encoding="utf-8"))
-    rej_md = out_rej.read_text(encoding="utf-8")
-    assert rej_payload["calibration"]["positioning"]["tier_key"] == "reject"
-    assert rej_payload["calibration"]["page_limit_rejected"] is True
-    assert rej_payload["calibration"]["main_body_pages"] == 4
-    assert rej_payload["calibration"]["main_body_page_limit"] == 8
-    assert "vision `OFF`" in rej_md and "pairwise `OFF`" in rej_md
-    assert "#0.5" not in build_report_html(rej_payload, lang="en")
     assert cli_mod._read_pinned_venue_page_limit(refs_dir, venue="ISCA", year=2026) is None
     assert cli_mod._read_pinned_venue_page_limit(refs_dir, venue="ICML", year=2026) == 8
-    # Prior-year fetch-refs (2025) still enforces the gate when evaluating for target year 2026
+    # The prior-year pool still records a budget.
     refs_2025 = tmp_path / "refs_icml_2025"
     assert cli_mod.cmd_fetch_refs(
         parser.parse_args(["fetch-refs", "--venue", "ICML", "--year", "2025", "--source", "local", "--local-dir", str(src_refs), "--out-dir", str(refs_2025)])
     ) == 0
     assert cli_mod._read_pinned_venue_page_limit(refs_2025, venue="ICML", year=2026) == 8
 
-    # 6-page main body (>= 8 - 2) passes the gate and reaches evaluator creation
+    # Both four- and six-page submissions reach evaluator creation.
     ok_6p = _make_v41_pdf(tmp_path / "ok_6p.pdf", "1. Introduction\nSubstantive content.", n_pages=6)
     reached = {"called": False}
 
@@ -1911,11 +1896,12 @@ def test_step1_page_limit_pinning_and_direct_reject(tmp_path: Path, monkeypatch)
         raise RuntimeError("stop after gate")
 
     monkeypatch.setattr(cli_mod, "create_evaluator", _mark_called)
-    with pytest.raises(RuntimeError, match="stop after gate"):
-        cli_mod.cmd_evaluate(
-            parser.parse_args([
-                "evaluate", "--candidate", str(ok_6p), "--refs-dir", str(refs_dir),
-                "--venue", "ICML", "--year", "2026", "--no-pdf", "--out", str(tmp_path / "ok.md"),
-            ])
-        )
+    for draft in (short_main_pdf, ok_6p):
+        with pytest.raises(RuntimeError, match="stop after gate"):
+            cli_mod.cmd_evaluate(
+                parser.parse_args([
+                    "evaluate", "--candidate", str(draft), "--refs-dir", str(refs_dir),
+                    "--venue", "ICML", "--year", "2026", "--no-pdf", "--out", str(tmp_path / "ok.md"),
+                ])
+            )
     assert reached["called"] is True
