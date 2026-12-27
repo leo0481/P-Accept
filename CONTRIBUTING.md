@@ -43,6 +43,7 @@ To avoid wasted effort on misaligned architectural or statistical changes, pleas
 
 ### Skill & Documentation Hygiene
 - **`SKILL.md` Conciseness**: Keep `.agents/skills/p-accept/SKILL.md` concise and under 200 lines so it loads cleanly into agent context via progressive disclosure. Place detailed prompt templates, venue tables, and calibration artifacts in `.agents/skills/p-accept/references/` and `configs/` (and keep bundled copies in `.agents/skills/p-accept/references/` synchronized with `configs/` when updating `venues.yaml` or shipped weights).
+- **Do Not Modify External Third-Party Skills (MIT / License Hygiene)**: Never modify, patch, or vendor third-party skills installed outside this repository (such as MIT-licensed skills under `~/.agents/skills/`, including `research-pipeline` / ARIS). Reuse external skills strictly read-only by path reference, and place all P-Accept workflow extensions, deterministic gates, and operational prompt contracts exclusively inside repository-owned code and skills (`src/p_accept/autopipeline/`, `.agents/skills/autopipeline/`).
 - **Bilingual Parity**: Keep `README.md` (English) and `README_CN.md` (Simplified Chinese) synchronized whenever CLI flags, architecture, venue coverage, or benchmark results change.
 - **Zero Placeholders**: Do not merge files containing unfinished `TODO`, `TBD`, or broken relative links.
 
