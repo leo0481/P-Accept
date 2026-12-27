@@ -34,6 +34,11 @@ _RE_JOB_HANDOFF = re.compile(r"^/api/jobs/([^/]+)/handoff$")
 _RE_JOB_WATCH = re.compile(r"^/api/jobs/([^/]+)/watch$")
 _RE_REPORT = re.compile(r"^/api/reports/([^/]+)$")
 _RE_REPORT_RENDER = re.compile(r"^/api/reports/([^/]+)/render$")
+_RE_AP_RUN = re.compile(r"^/api/autopipeline/runs/([^/]+)$")
+_RE_AP_ADVANCE = re.compile(r"^/api/autopipeline/runs/([^/]+)/advance$")
+_RE_AP_PRUNE = re.compile(r"^/api/autopipeline/runs/([^/]+)/prune$")
+_RE_AP_HANDOFF = re.compile(r"^/api/autopipeline/runs/([^/]+)/handoff-eval$")
+_RE_AP_INGEST = re.compile(r"^/api/autopipeline/runs/([^/]+)/ingest-report$")
 
 
 def _validate_id(raw: str, label: str = "id") -> str:
@@ -250,6 +255,9 @@ def _handle_get_api(handler: Any, ctx: Any, path: str, qs: dict[str, list[str]])
     if path == "/api/reports":
         handler.send_json(200, {"reports": ctx.reports.list_reports()})
         return True
+    if path == "/api/autopipeline/runs":
+        handler.send_json(200, {"runs": ctx.autopipeline.list_runs()})
+        return True
     if path == "/api/events":
         job_id = _query_one(qs, "job_id")
         if not job_id:
@@ -285,6 +293,9 @@ def _handle_get_dynamic(handler: Any, ctx: Any, path: str, qs: dict[str, list[st
     if m := _RE_REPORT.match(path):
         handler.send_json(200, ctx.reports.get_report(_validate_id(m.group(1), "report_id")))
         return True
+    if m := _RE_AP_RUN.match(path):
+        handler.send_json(200, ctx.autopipeline.get_run(_validate_id(m.group(1), "run_id")))
+        return True
     return False
 
 
@@ -319,6 +330,9 @@ def _handle_post_api(handler: Any, ctx: Any, path: str, qs: dict[str, list[str]]
         if not isinstance(file_id, str) or not file_id.strip():
             raise GuiError(400, "MISSING_FIELD", "file_id is required", field="file_id")
         handler.send_json(200, ctx.reports.load_report(_validate_id(file_id.strip(), "file_id")))
+        return True
+    if path == "/api/autopipeline/init":
+        _handle_ap_init(handler, ctx)
         return True
     if path == "/api/shutdown":
         _read_json_body(handler)
@@ -370,6 +384,62 @@ def _handle_post_dynamic(handler: Any, ctx: Any, path: str) -> bool:
         if title is not None and not isinstance(title, str):
             raise GuiError(400, "INVALID_FIELD", "title must be a string", field="title")
         handler.send_json(200, ctx.reports.render_pdf(report_id, lang=lang, title=title))
+        return True
+    return _handle_post_autopipeline(handler, ctx, path)
+
+
+def _handle_ap_init(handler: Any, ctx: Any) -> None:
+    body = _read_json_body(handler)
+    run_dir = body.get("run_dir")
+    topic = body.get("topic")
+    if not isinstance(run_dir, str) or not run_dir.strip():
+        raise GuiError(400, "MISSING_FIELD", "run_dir is required", field="run_dir")
+    if not isinstance(topic, str) or not topic.strip():
+        raise GuiError(400, "MISSING_FIELD", "topic is required", field="topic")
+    venue = body.get("venue", "")
+    run_id = body.get("run_id", "")
+    if not isinstance(venue, str) or not isinstance(run_id, str):
+        raise GuiError(400, "INVALID_FIELD", "venue and run_id must be strings")
+    handler.send_json(
+        201,
+        ctx.autopipeline.init_run(run_dir=run_dir, topic=topic, venue=venue, run_id=run_id),
+    )
+
+
+def _handle_post_autopipeline(handler: Any, ctx: Any, path: str) -> bool:
+    if m := _RE_AP_ADVANCE.match(path):
+        _read_json_body(handler)
+        handler.send_json(200, ctx.autopipeline.advance_run(_validate_id(m.group(1), "run_id")))
+        return True
+    if m := _RE_AP_PRUNE.match(path):
+        body = _read_json_body(handler)
+        name = body.get("name")
+        reason = body.get("reason", "")
+        if not isinstance(name, str) or not name.strip():
+            raise GuiError(400, "MISSING_FIELD", "name is required", field="name")
+        if not isinstance(reason, str):
+            raise GuiError(400, "INVALID_FIELD", "reason must be a string", field="reason")
+        handler.send_json(
+            200,
+            ctx.autopipeline.prune_component(_validate_id(m.group(1), "run_id"), name=name, reason=reason),
+        )
+        return True
+    if m := _RE_AP_HANDOFF.match(path):
+        _read_json_body(handler)
+        handler.send_json(200, ctx.autopipeline.handoff_to_evaluate(_validate_id(m.group(1), "run_id")))
+        return True
+    if m := _RE_AP_INGEST.match(path):
+        body = _read_json_body(handler)
+        report_id = body.get("report_id")
+        if not isinstance(report_id, str) or not report_id.strip():
+            raise GuiError(400, "MISSING_FIELD", "report_id is required", field="report_id")
+        handler.send_json(
+            200,
+            ctx.autopipeline.ingest_report(
+                _validate_id(m.group(1), "run_id"),
+                report_id=_validate_id(report_id.strip(), "report_id"),
+            ),
+        )
         return True
     return False
 

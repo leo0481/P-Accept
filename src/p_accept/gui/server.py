@@ -54,6 +54,7 @@ class AppContext:
     preflight: Any
     reports: Any
     jobs: Any
+    autopipeline: Any = None
     prefill: dict[str, Any] = field(default_factory=dict)
     shutdown_event: threading.Event = field(default_factory=threading.Event)
     bound_port: int = 0
@@ -129,6 +130,7 @@ def _examples_root() -> Path | None:
 
 def build_app_context(config: LaunchConfig, *, token: str | None = None) -> AppContext:
     """Wire SecurityPolicy, EventBroker, and all backend-domain services."""
+    from p_accept.gui.autopipeline_service import AutoPipelineDeps, AutoPipelineService
     from p_accept.gui.catalog import CatalogService
     from p_accept.gui.files import FileRegistry
     from p_accept.gui.jobs import JobManager
@@ -155,6 +157,15 @@ def build_app_context(config: LaunchConfig, *, token: str | None = None) -> AppC
     catalog = CatalogService(files, reports=reports)
     preflight = PreflightService(files, pdf)
     jobs = JobManager(workspace, files, preflight, reports, broker)
+    autopipeline = AutoPipelineService(
+        AutoPipelineDeps(
+            security=security,
+            files=files,
+            reports=reports,
+            workspace=workspace,
+            cwd=cwd,
+        )
+    )
     prefill = _init_prefill(config, files, reports, security)
 
     return AppContext(
@@ -168,6 +179,7 @@ def build_app_context(config: LaunchConfig, *, token: str | None = None) -> AppC
         preflight=preflight,
         reports=reports,
         jobs=jobs,
+        autopipeline=autopipeline,
         prefill=prefill,
     )
 
