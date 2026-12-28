@@ -207,7 +207,7 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
         result["main_pages"] = main
         status = "review" if not main or (main > budget and (not limit or boundary == len(lines))) else (
             "risk" if main > budget else "pass")
-        add("length", status, f"Estimated {main} main pages against a {budget}-page budget. Check mixed pages and section boundaries.")
+        add("length", status, f"Estimated main text: {main} pages. Limit: {budget}. Check mixed pages and section boundaries.")
     else:
         add("length", "manual", f"Count main content on the rendered PDF. Page budget: {budget or 'unverified'}.")
     if "appendix" in marks and (marks["appendix"][0] < ref or profile == "CVPR"):

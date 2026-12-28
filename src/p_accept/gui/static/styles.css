@@ -2573,3 +2573,22 @@ table.data-table tr:hover td {
     height: auto;
   }
 }
+
+.desk-warning {
+  width: min(580px, 92vw);
+  max-height: 90vh;
+  padding: clamp(18px, 4vw, 32px);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-hairline);
+  border-top: 5px solid var(--forensic-amber);
+  border-radius: 12px;
+  line-height: 1.55;
+}
+.desk-warning::backdrop { background: rgb(11 19 36 / 62%); }
+.desk-warning .desk-target { margin: 0; color: var(--ink-secondary); font-size: var(--text-sm); }
+.desk-warning h2 { margin: 6px 0; font-size: 24px; }
+.desk-warning ol { padding: 14px 20px 14px 38px; background: var(--forensic-amber-bg); }
+.desk-warning li + li { margin-top: 9px; }
+.desk-warning a { color: var(--accent-cobalt); text-decoration: underline; }
+.desk-warning form { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }

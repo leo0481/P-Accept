@@ -181,6 +181,8 @@ def _build_cli_preview(
         cmd += ["--ref-selection", req.ref_selection]
     if req.accept_rate is not None:
         cmd += ["--accept-rate", f"{req.accept_rate:.4g}"]
+    if req.ignore_desk_warning:
+        cmd.append("--ignore-desk-warning")
     if req.paper_type != "main":
         cmd += ["--paper-type", req.paper_type]
     if req.main_page_limit is not None:

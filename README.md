@@ -110,7 +110,7 @@ p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
 
 This local check needs no model or reference papers. It detects possible problems and lists items only the authors can confirm. The profile uses the target venue even with cross-venue references. See [coverage, policies and limitations](docs/submission-checks.md).
 
-`evaluate` runs the check automatically. ACL defaults to long. Add `--paper-type short` for ACL short papers or `--paper-type other` for tracks outside the covered calls. Add `--strict-desk` to stop on high-risk findings before model calls. A page maximum no longer creates a minimum.
+`evaluate` runs the check automatically. ACL defaults to long. Add `--paper-type short` for ACL short papers or `--paper-type other` for tracks outside the covered calls. A high-risk finding pauses the review **before peer search or model calls**. Open the separate `*.desk-warning.pdf` to see what to check. Fix the paper and run again, or choose **Continue anyway** if the paper meets the rules. In the terminal, repeat the command with `--ignore-desk-warning`. The full report retains the findings. A warning does not predict the venue’s decision.
 
 ### Check your figures
 

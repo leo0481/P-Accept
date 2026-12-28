@@ -94,11 +94,12 @@ def test_one_icml_report_with_selected_peers(tmp_path, monkeypatch, option, sour
 
     # Catalog identity matching is covered separately. Use the same synthetic peers in each arm.
     monkeypatch.setattr(cli, "_catalog_peers", lambda candidates, *_: candidates)
-    rc, created, out = _evaluate(tmp_path, monkeypatch, ["--venue", "ICML", "--year", "2027"] + option)
+    rc, created, out = _evaluate(tmp_path, monkeypatch, ["--venue", "ICML", "--year", "2027", "--ignore-desk-warning"] + option)
     assert rc == 0 and created
     r = json.loads(out.read_text())
     assert r["desk_check"]["profile"] == "ICML"
     assert r["desk_check"]["counts"]["risk"] >= 1
+    assert r["desk_check"]["warning_acknowledged"]
     assert (r["venue"], r["year"]) == ("ICML", 2027)
     assert (r["ref_venue"], r["ref_year"]) == (source, year)
     assert r["protocol_audit"]["ref_venue"] == source

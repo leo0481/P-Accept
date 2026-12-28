@@ -105,7 +105,7 @@ def test_wrong_track_or_year(tmp_path):
 def test_strict_stops_before_fetch_or_model(tmp_path, monkeypatch):
     path = fixture(tmp_path/"x.pdf", "ICML", 8, REF)
     monkeypatch.setattr(cli, "_load_candidate", lambda *_: pytest.fail("must stop before evaluation"))
-    base = ["--candidate", str(path), "--venue", "ICML", "--year", "2027"]
+    base = ["--candidate", str(path), "--venue", "ICML", "--year", "2027", "--out", str(tmp_path / "check.json")]
     assert cli.main(["evaluate", *base, "--strict-desk"]) == 2
     assert cli.main(["desk-check", *base]) == 0
     path.write_bytes(b"unreadable")
@@ -126,3 +126,39 @@ def test_early_exempt_heading_cannot_hide_results(tmp_path):
     d = inspect_submission(path, "ICML", 2027)
     assert d["main_pages"] == 9
     assert {c["rule"]: c["status"] for c in d["checks"]}["length"] == "risk"
+
+
+@pytest.mark.parametrize("no_pdf", [False, True])
+def test_desk_warning_pauses_before_models_or_peers(tmp_path, monkeypatch, capsys, no_pdf):
+    path = fixture(tmp_path / "draft.pdf", "ICML", 9, REF)
+    report = tmp_path / "report.pdf"
+    report.write_bytes(b"previous scored report")
+    for key in ("_load_candidate", "create_evaluator", "fetch_venue_references"):
+        monkeypatch.setattr(cli, key, lambda *a, **kw: pytest.fail("Review started"))
+    base = ["evaluate", "--candidate", str(path), "--venue", "ICML", "--year", "2027", "--out", str(report)]
+    assert cli.main(base + (["--no-pdf"] if no_pdf else [])) == 2
+    assert "--ignore-desk-warning" in capsys.readouterr().err
+    assert report.read_bytes() == b"previous scored report"
+    assert not report.with_suffix(".json").exists()
+    warning = report.with_suffix(".desk-warning.pdf")
+    if no_pdf:
+        assert not warning.exists()
+        text = warning.with_suffix(".md").read_text()
+    else:
+        with pymupdf.open(warning) as doc:
+            assert len(doc) == 1
+            text = doc[0].get_text()
+    for msg in ("Desk rejection warning", "No model tokens", "Impact Statement", "AI Disclosure Statement",
+                "9 pages", "--ignore-desk-warning"):
+        assert msg in text
+    assert "Anonymous submission" not in text
+    path.write_bytes(b"unreadable")
+    assert cli.main(base + ["--ignore-desk-warning"]) == 2
+
+
+def test_warning_output_cannot_replace_submission(tmp_path):
+    path = fixture(tmp_path / "draft.desk-warning.pdf", "ACL", 7, REF)
+    earlier = path.read_bytes()
+    assert cli.main(["evaluate", "--candidate", str(path), "--venue", "ACL", "--year", "2027",
+                     "--out", str(tmp_path / "draft.pdf")]) == 2
+    assert path.read_bytes() == earlier

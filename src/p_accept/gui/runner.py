@@ -72,6 +72,8 @@ def build_evaluate_argv(
         args += ["--ref-topic", req.ref_topic.strip()]
     if req.accept_rate is not None:
         args += ["--accept-rate", f"{req.accept_rate:.6g}"]
+    if req.ignore_desk_warning:
+        args.append("--ignore-desk-warning")
     if req.paper_type != "main":
         args += ["--paper-type", req.paper_type]
     if req.main_page_limit is not None:

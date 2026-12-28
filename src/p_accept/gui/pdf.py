@@ -12,6 +12,7 @@ import pymupdf
 from p_accept.blind import count_main_body_pages_from_pages
 from p_accept.gui.contracts import GuiError
 from p_accept.desk import inspect_submission
+from p_accept.desk_warning import warning_pdf
 
 MIN_WIDTH = 240
 MAX_WIDTH = 1600
@@ -85,12 +86,13 @@ class PdfService:
         paper_type: str = "main",
     ) -> dict[str, Any]:
         """Use the same review profile as the CLI. Page limits are upper bounds."""
-        if path.suffix.lower() != ".pdf":
-            return dict(total_pages=None, main_body_pages=None, limit=main_page_limit,
-                        will_reject=False, status="not_applicable", message="Verify the rendered PDF separately.")
         with self._lock:
             desk = inspect_submission(path, venue, year, paper_type=paper_type,
                                       page_limit=main_page_limit if paper_type == "main" else None)
+        if path.suffix.lower() != ".pdf":
+            return dict(total_pages=None, main_body_pages=None, limit=main_page_limit, desk_check=desk,
+                        will_reject=False, status="warn" if desk["counts"].get("risk") else "not_applicable",
+                        message="Verify the rendered PDF separately.")
         total, main_body, limit = desk.get("total_pages"), desk["main_pages"], desk["page_limit"]
         excess = main_body and limit and main_body > limit
         warnings = any(desk["counts"].get(k) for k in ("risk", "review", "blocked"))
@@ -102,6 +104,10 @@ class PdfService:
             "will_reject": bool(desk["counts"].get("blocked")),
             "status": "warn" if warnings else "ok", "message": msg, "desk_check": desk,
         }
+
+    def desk_warning_pdf(self, desk: dict[str, Any]) -> bytes:
+        with self._lock:
+            return warning_pdf(desk)
 
     def _render_unlocked(self, pdf_path: Path, page_idx: int, width: int) -> bytes:
         try:

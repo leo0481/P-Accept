@@ -5,10 +5,16 @@ Run the check on the final anonymous review PDF before collecting references. It
 ```sh
 p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft.pdf --out desk.json
 p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
-p-accept evaluate --venue ICML --year 2027 --candidate draft.pdf --strict-desk
+p-accept evaluate --venue ICML --year 2027 --candidate draft.pdf
 ```
 
-Use the standalone command for a zero-model check. It returns 0 when it emits findings, including risks. Invalid or unreadable input returns 2. In evaluation, an unreadable PDF stops the run. With `--strict-desk` a risk also stops the run before peer retrieval or inference, returning 2. Resolve the issue or inspect the evidence before running normally.
+### When a review pauses
+
+A high-risk finding pauses `evaluate` before peer search and model calls. The app shows the reasons and offers a downloadable warning page. In the terminal, the command returns 2 and prints the path to a separate warning file. For example, `--out review.pdf` produces `review.desk-warning.pdf`. With `--no-pdf`, the warning is Markdown. Previous scored reports stay intact.
+
+Check the original submission. Fix any issues and run again. If the paper meets the requirements, choose **Continue anyway** or rerun the original command with `--ignore-desk-warning`. This applies to that request only. Remove the optional `--strict-desk` flag first, since it explicitly selects the default pause. The full report records the findings and the JSON records the acknowledgement. A risk is a warning about the submission, and the venue makes the decision.
+
+Review and manual items are advisory. An unreadable file must be repaired even if the author confirms the warning. The standalone `desk-check` command just lists findings, returning 0 even for risks and 2 for invalid or unreadable input.
 
 | Finding | What to do |
 |---|---|

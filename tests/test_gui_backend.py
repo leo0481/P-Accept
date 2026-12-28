@@ -792,6 +792,7 @@ sys.exit(0)
     status, created = client.post_json(
         "/api/jobs",
         {
+            "ignore_desk_warning": True,
             "candidate_id": cand_id,
             "venue": "ICLR",
             "year": 2027,
@@ -841,6 +842,7 @@ sys.exit(0)
     status, created2 = client.post_json(
         "/api/jobs",
         {
+            "ignore_desk_warning": True,
             "candidate_id": cand_id,
             "venue": "ICLR",
             "year": 2027,
@@ -898,6 +900,7 @@ sys.exit(3)
     status, created = client.post_json(
         "/api/jobs",
         {
+            "ignore_desk_warning": True,
             "candidate_id": cand_id,
             "venue": "ICLR",
             "year": 2027,
@@ -1183,6 +1186,7 @@ def _start_minimal_job(client: _GuiClient, cand_id: str) -> str:
     status, created = client.post_json(
         "/api/jobs",
         {
+            "ignore_desk_warning": True,
             "candidate_id": cand_id,
             "venue": "ICLR",
             "year": 2027,
@@ -1280,6 +1284,7 @@ def test_awaiting_host_waits_while_pdf_render_running(
     status, created = client.post_json(
         "/api/jobs",
         {
+            "ignore_desk_warning": True,
             "candidate_id": cand_id,
             "venue": "ICLR",
             "year": 2027,
@@ -1421,3 +1426,22 @@ def test_handle_cache_count_publishes_cache_hits_and_progress_pct(tmp_path: Path
     assert mgr.get_job(job_id)["cache_hits"] == 7
     missing_events, _ = broker.history("job_missing", since_seq=0)
     assert missing_events == []
+
+
+def test_desk_warning_blocks_job_until_confirmed(gui_env):
+    from base64 import b64decode
+    client = gui_env["client"]
+    _, cfg = client.get_json("/api/config")
+    req = {"candidate_id": cfg["prefill"]["candidate_id"], "venue": "ICML", "year": 2027,
+           "model": "claude-cli:opus"}
+    status, pre = client.post_json("/api/preflight-check", req)
+    assert status == 200 and pre["page_check"]["desk_check"]["counts"]["risk"]
+    with pymupdf.open(stream=b64decode(pre["desk_warning_pdf"]), filetype="pdf") as doc:
+        assert len(doc) == 1 and "--ignore-desk-warning" in doc[0].get_text()
+    status, error = client.post_json("/api/jobs", req)
+    assert status == 422 and error["error"]["code"] == "DESK_WARNING"
+    assert not list((gui_env["workspace"] / "jobs").glob("job_*"))
+    status, _ = client.post_json("/api/jobs", dict(req, ignore_desk_warning="true"))
+    assert status == 400
+    status, ready = client.post_json("/api/preflight-check", dict(req, ignore_desk_warning=True))
+    assert status == 200 and "--ignore-desk-warning" in ready["cli_preview"]

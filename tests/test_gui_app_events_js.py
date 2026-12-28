@@ -37,7 +37,7 @@ def _prepare_testable_app_module(tmp_path: Path) -> Path:
     lines = [ln for ln in lines if ln.strip() not in _BOOT_LINES]
     lines.append(
         "export { state, formatJobError, computeStagesProgressPct, "
-        "applyJobSnapshot, handleJobEvent, renderLive };"
+        "applyJobSnapshot, handleJobEvent, renderLive, confirmDeskWarning };"
     )
     out = tmp_path / "app_under_test.mjs"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -332,3 +332,29 @@ return { afterStage, afterCache, immediate, afterReject, structuredMsg };
         "msgText": "CLI crashed",
     }
     assert res["structuredMsg"] == "Override required"
+
+
+def test_desk_warning_only_continues_on_explicit_choice(tmp_path: Path) -> None:
+    result = _run_node_harness(tmp_path, """
+document.body = new MockNode("body");
+const choices = ["", "back", "continue", ""];
+const labels = [];
+MockNode.prototype.showModal = function() {
+  const actions = this.children.find(el => el.tagName === "form");
+  labels.push(actions.children.map(button => button.value));
+  this.returnValue = choices.shift();
+  this.onclose();
+};
+MockNode.prototype.addEventListener = function(type, action) { this["on" + type] = action; };
+MockNode.prototype.remove = function() { document.body.removeChild(this); };
+const desk_check = { venue: "ICML", year: 2027, paper_type: "main",
+  checks: [{status: "risk", detail: "Missing statement"}] };
+const decisions = [];
+while (choices.length) {
+  decisions.push(await mod.confirmDeskWarning({page_check: {desk_check}, desk_warning_pdf: "JVBERg=="}));
+}
+return {decisions, labels, remaining: document.body.children.length};
+""")
+    assert result["labels"] == [["back", "continue"]] * 4
+    assert result["decisions"] == [False, False, True, False]
+    assert result["remaining"] == 0

@@ -85,7 +85,11 @@ Stage D uses the listwise calibrator (`references/calibration_weights_v41_lw.jso
 
 ## 3-Step Workflow
 
-### Step 1 — Assemble the prior-year reference pool
+### Step 1 — Check the submission and assemble the prior-year reference pool
+
+Before collecting peers, run `p-accept desk-check --candidate draft.pdf --venue ICML --year 2027` with the actual target and year. For ACL short papers use `--paper-type short` on both commands. ACL defaults to long. Use `--paper-type other` for unsupported tracks. Inspect the returned findings even when the exit code is 0.
+
+If a risk appears, run the normal `evaluate` command without an override to generate the local warning page. It pauses before fetching peers or using a model. Give the author the warning page and explain how to correct the draft or continue if they consider it compliant. Only use `--ignore-desk-warning` when the author explicitly chooses to continue that review. Remove `--strict-desk` first. Keep the same options on resume. Unreadable submissions require repair. Review and manual items alone do not block evaluation.
 
 **For ICML 2027 drafts**, offer one choice of peer pool. Default to **ICML 2026**.
 Recommend **ICLR 2027** as a newer alternative. Only if selected, add
@@ -132,10 +136,6 @@ If the user has **not** specified a candidate manuscript yet, first launch `p-ac
 
 3. **Option C — Guided Agent Gathering (proceedings sites / DBLP / OpenReview):**
    Gather the required number of accepted papers from the target venue's previous year into `./refs_<VENUE>_<PRIOR_YEAR>/*.pdf` **before** entering the offline evaluation step.
-
-> Collect all peers in Step 1 before offline evaluation. Check the target edition’s submission instructions. Run `p-accept desk-check --candidate draft.pdf --venue ICML --year 2027` locally, replacing the venue and year. For short ACL submissions use `--paper-type short` on both desk-check and evaluate. ACL defaults to long. For unsupported tracks use `--paper-type other`. Confirm missing rules manually. A maximum is not a minimum.
->
-> `evaluate` automatically runs the check. A risk is a prompt to inspect the file. `--strict-desk` stops on high-risk findings before fetching peers or spending model tokens. Never treat the check as an actual rejection or a probability adjustment.
 
 ---
 

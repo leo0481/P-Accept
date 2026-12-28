@@ -928,7 +928,7 @@ async function runPeerPreview() {
   }
 }
 
-async function runPreflight() {
+async function runPreflight(req = buildEvalRequest()) {
   if (!state.candidate) {
     showToast(t("noFileSelected"), "error");
     return null;
@@ -937,9 +937,14 @@ async function runPreflight() {
   state.busy.preflight = true;
   renderConfigure();
   try {
-    const result = await api.preflightCheck(buildEvalRequest());
+    const result = await api.preflightCheck(req);
     setDisconnected(false);
     state.preflight = result;
+    if (result.desk_warning_pdf || result.page_check?.will_reject) {
+      state.pageCheckResult = result.page_check;
+      showToast(result.page_check.message, "error");
+      return result;
+    }
     const ok = result.compliant && !result.requires_weak_override;
     showToast(ok ? t("preflightOk") : t("preflightWarn"), ok ? "ok" : "");
     return result;
@@ -952,15 +957,49 @@ async function runPreflight() {
   }
 }
 
+function confirmDeskWarning(pre) {
+  const desk = pre.page_check.desk_check;
+  const risks = desk.checks.filter(item => item.status === "risk");
+  const bytes = Uint8Array.from(atob(pre.desk_warning_pdf), ch => ch.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const dialog = el("dialog", { class: "desk-warning", "aria-labelledby": "desk-warning-title" }, [
+    el("p", { class: "desk-target", text: [desk.venue, desk.year, desk.paper_type].filter(Boolean).join(" · ") }),
+    el("h2", { id: "desk-warning-title", text: t("deskWarningTitle") }),
+    el("p", { text: t("deskPaused") }),
+    el("ol", {}, risks.map(item => el("li", { text: item.detail }))),
+    el("p", { text: t("deskChoice") }),
+    el("a", { href: url, download: "desk-warning.pdf", text: t("deskDownload") }),
+    el("form", { method: "dialog" }, [
+      el("button", { type: "submit", value: "back", autofocus: true, class: "btn-primary", text: t("deskBack") }),
+      el("button", { type: "submit", value: "continue", class: "btn-secondary", text: t("deskContinue") }),
+    ]),
+  ]);
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      URL.revokeObjectURL(url);
+      dialog.remove();
+      resolve(dialog.returnValue === "continue");
+    }, { once: true });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  });
+}
+
 async function handleStartClick() {
   if (state.busy.start) return;
-  const pre = await runPreflight();
-  if (!pre) return;
+  // Bind consent to this exact request. Never persist it on the form.
+  const req = buildEvalRequest();
+  const pre = await runPreflight(req);
+  if (!pre || pre.page_check?.will_reject) return;
+  if (pre.desk_warning_pdf) {
+    if (!await confirmDeskWarning(pre)) return;
+    req.ignore_desk_warning = true;
+  }
   if (pre.requires_protocol_override || pre.requires_weak_override) {
-    openOverrideModal(pre);
+    openOverrideModal({ ...pre, request: req });
     return;
   }
-  await launchEvaluation(buildEvalRequest());
+  await launchEvaluation(req);
 }
 
 async function launchEvaluation(req) {
@@ -1950,10 +1989,11 @@ function buildLaunchSection() {
   const cliStr = buildCliPreviewString();
   let statusBanner = null;
   if (state.preflight) {
-    const ok = state.preflight.compliant && !state.preflight.requires_weak_override;
+    const paused = state.preflight.desk_warning_pdf || state.preflight.page_check?.will_reject;
+    const ok = !paused && state.preflight.compliant && !state.preflight.requires_weak_override;
     statusBanner = el("div", {
       class: `banner ${ok ? "ok" : "warn"}`,
-      text: ok ? t("preflightOk") : t("preflightWarn"),
+      text: paused ? state.preflight.page_check.message : ok ? t("preflightOk") : t("preflightWarn"),
     });
   }
   return el("section", { class: "panel-section card-launch" }, [
@@ -2909,10 +2949,11 @@ function wireEvents() {
     if (!reason || !state.pendingOverridePreflight) return;
     const pre = state.pendingOverridePreflight;
     closeDismissibleModals();
-    await launchEvaluation(buildEvalRequest({
-      allowProtocol: pre.requires_protocol_override ? reason : null,
-      allowWeak: pre.requires_weak_override ? reason : null,
-    }));
+    await launchEvaluation({
+      ...pre.request,
+      allow_nonstandard_protocol: pre.requires_protocol_override ? reason : null,
+      allow_weak_model: pre.requires_weak_override ? reason : null,
+    });
   });
 
   window.addEventListener("dragover", (ev) => {

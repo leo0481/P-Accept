@@ -43,6 +43,7 @@ from p_accept.calibration import (
     predict_v41_fused_with_ci,
 )
 from p_accept.desk import inspect_submission
+from p_accept.desk_warning import CONTINUE, warning_markdown, warning_pdf
 from p_accept.revision_notes import markdown_notes
 from p_accept.dossier import (
     TechnicalDossier,
@@ -1484,9 +1485,33 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     for check in desk["checks"]:
         if check["status"] in {"risk", "review", "blocked"}:
             print(f"[{check['status']}] {check['detail']}")
-    if desk["counts"].get("blocked") or (getattr(args, "strict_desk", False) and desk["counts"].get("risk")):
-        progress.emit_stage("desk_check", "failed", "Desk check stopped evaluation before model calls")
+    if desk["counts"].get("blocked"):
+        progress.emit_stage("desk_check", "failed", "Cannot read the submission")
         return 2
+    if desk["counts"].get("risk") and not getattr(args, "ignore_desk_warning", False):
+        # Keep paused reviews separate from scored reports and host completion files.
+        suffix = ".desk-warning.md" if getattr(args, "no_pdf", False) else ".desk-warning.pdf"
+        warning = md_out.with_suffix(suffix)
+        try:
+            _check_report_output(warning, cand_path)
+            warning.parent.mkdir(parents=True, exist_ok=True)
+            if warning.suffix == ".md":
+                warning.write_text(warning_markdown(desk), encoding="utf-8")
+            else:
+                warning.write_bytes(warning_pdf(desk))
+        except (OSError, ValueError, RuntimeError) as exc:
+            progress.emit_stage("desk_check", "failed", "Could not save the warning")
+            print(f"Cannot save desk warning: {exc}", file=sys.stderr)
+            return 2
+        print(f"Desk rejection warning saved to {warning}. No model tokens used.", file=sys.stderr)
+        print(CONTINUE, file=sys.stderr)
+        if not getattr(args, "interactive_wizard", False) or input(
+            "Ignore this warning and continue with the model review? [y/N] "
+        ).strip().lower() not in {"y", "yes"}:
+            progress.emit_stage("desk_check", "failed", "Paused for desk warning", meta={"warning_path": str(warning)})
+            return 2
+    if desk["counts"].get("risk"):
+        desk["warning_acknowledged"] = True
     progress.emit_stage("desk_check", "completed", f"Submission checks {desk['counts']}")
     cand = _load_candidate(cand_path)
     ref_selection = getattr(args, "ref_selection", "topic_matched")
@@ -2212,6 +2237,7 @@ def cmd_wizard(args: argparse.Namespace) -> int:
     ens = input("6. Optional 2nd model for ensemble (press Enter to skip, e.g. codex:gpt-6.2-astra): ").strip() or None
     out_p = input("7. Output report path (default: ./p_accept_report.pdf): ").strip() or "./p_accept_report.pdf"
     ns = argparse.Namespace(
+        interactive_wizard=True,
         ref_venue=ref_venue,
         candidate=cand,
         refs_dir=str(refs_dir) if refs_dir else None,
@@ -2357,7 +2383,10 @@ def build_parser() -> argparse.ArgumentParser:
     for parser in (p_eval, desk_parser):
         parser.add_argument("--paper-type", choices=["main", "long", "short", "other"], default="main",
                             help="Main research submission (ACL defaults to long), ACL short, or other for general checks")
-    p_eval.add_argument("--strict-desk", action="store_true", help="Stop before model calls on high-risk findings")
+    desk_mode = p_eval.add_mutually_exclusive_group()
+    desk_mode.add_argument("--strict-desk", action="store_true", help="Pause on high-risk findings (default)")
+    desk_mode.add_argument("--ignore-desk-warning", action="store_true",
+                           help="Continue this review after checking desk risks. Unreadable files still stop.")
     p_eval.add_argument("--candidate", required=True, help="Path to candidate PDF or Markdown")
     p_eval.add_argument("--refs-dir", default=None, help="Directory of accepted reference PDFs (if omitted, auto-fetches via presets, OpenAlex, or arXiv!)")
     p_eval.add_argument("--oral-refs-dir", default=None, help="Optional local folder of top-tier Oral/Award PDFs for Stage 2 standing (defaults to <refs-dir>/oral or preset auto-fetch)")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import threading
@@ -304,7 +305,11 @@ def _handle_post_api(handler: Any, ctx: Any, path: str, qs: dict[str, list[str]]
         return True
     if path == "/api/preflight-check":
         req = EvaluationRequest.from_dict(_read_json_body(handler))
-        handler.send_json(200, ctx.preflight.check(req))
+        result = ctx.preflight.check(req)
+        desk = result["page_check"].get("desk_check")
+        if desk and desk["counts"].get("risk"):
+            result["desk_warning_pdf"] = base64.b64encode(ctx.pdf.desk_warning_pdf(desk)).decode("ascii")
+        handler.send_json(200, result)
         return True
     if path == "/api/peers/search":
         _handle_peers_search(handler, ctx)

@@ -35,7 +35,7 @@ p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft
 p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
 ```
 
-本地检查不调用模型。评估时自动检查目标会议要求，分别列出风险和需人工确认的事项。ACL 默认长文，短文使用 `--paper-type short`，其他赛道可选 `--paper-type other`。加上 `--strict-desk` 可在发现高风险时提前停止。页数上限不再推导出最低页数。详见[规则与适用范围](docs/submission-checks.md)。
+本地检查不调用模型。评估时自动检查目标会议要求，分别列出风险和需人工确认的事项。ACL 默认长文，短文使用 `--paper-type short`，其他赛道可选 `--paper-type other`。检测到高风险时，系统会在检索参考论文和调用模型前自动暂停，生成单独的 `*.desk-warning.pdf` 警告页。请修改后重新评估。若确认符合规定，可点击“忽略警告并继续”，或在原命令中添加 `--ignore-desk-warning`。完整报告仍保留提示。警告不代表会议已决定拒稿。详见[规则与适用范围](docs/submission-checks.md)。
 
 ## 本地可视化工作台（v4.2 新增）
 

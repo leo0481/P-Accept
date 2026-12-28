@@ -139,6 +139,7 @@ class EvaluationRequest:
     accept_rate: float | None = None
     main_page_limit: int | None = None
     paper_type: str = "main"
+    ignore_desk_warning: bool = False
     token_mode: str = "save"
     k: int | None = None
     permutations: int | None = None
@@ -218,6 +219,7 @@ class EvaluationRequest:
             ref_selection=_choice(raw, "ref_selection", _REF_SELECTIONS, "topic_matched"),
             accept_rate=_opt_float(raw, "accept_rate", (0.0, 1.0), strict=True),
             paper_type=paper_type,
+            ignore_desk_warning=_opt_bool(raw, "ignore_desk_warning", False),
             main_page_limit=_opt_int(raw, "main_page_limit", (1, 100)),
             token_mode=_choice(raw, "token_mode", TOKEN_MODES, "save"),
             k=_opt_int(raw, "k", (1, 50)),
