@@ -1349,22 +1349,6 @@ def build_report_html(payload: dict[str, Any], *, lang: str = "en") -> str:
         else f"Vertical axis shows Stage-1 calibrated P(Accept) (venue avg {pi_pct:.0f}%); papers above Accept enter the saturated Stage-2 plateau."
     )
 
-    serif_font = (
-        "'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'Bitstream Charter', Georgia, serif"
-        if is_zh
-        else "'Bitstream Charter', 'Noto Serif', Georgia, serif"
-    )
-    display_font = (
-        "'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'Noto Serif Display', Georgia, serif"
-        if is_zh
-        else "'Noto Serif Display', 'Bitstream Charter', Georgia, serif"
-    )
-    sans_font = (
-        "'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Lato', sans-serif"
-        if is_zh
-        else "'Lato', 'Liberation Sans', -apple-system, BlinkMacSystemFont, sans-serif"
-    )
-
     align_foot_zh = ""
     align_foot_en = ""
     if sanity_align.get("available"):
@@ -1443,7 +1427,159 @@ def build_report_html(payload: dict[str, Any], *, lang: str = "en") -> str:
 <meta charset="utf-8" />
 <title>{html.escape(txt['doc_title'])}</title>
 <style>
-  @page {{
+{report_styles(is_zh=is_zh, has_stage2=has_stage2)}</style>
+</head>
+<body>
+
+<!-- ==================== PART I: REVIEW CARD ==================== -->
+<div class="part-one">
+{review_card_header(txt['part1'], vm['venue_label'], status_dot, status_txt)}
+
+  {override_note}
+
+  <h1 class="paper-title">{html.escape(vm['title'])}</h1>
+
+  <section class="review-card">
+    <div class="card-hero">
+      <div class="card-left">
+        <div class="eyebrow">{txt['verdict_eye']}</div>
+        <div class="verdict-display" style="color:{accent};">{html.escape(tier_label)}</div>
+      </div>
+      <div class="card-divider"></div>
+      <div class="card-right">
+        <div class="eyebrow">{txt['prob_eye']}</div>
+        <div class="prob-display">{p_main:.1f}%</div>
+        <div class="prob-meta">
+          {txt['range_lbl']}<strong>{lo_main:.1f}%–{hi_main:.1f}%</strong><br/>
+          {txt['ss_lbl']}<strong>{f"{borda_m:.3f}" if is_borda else f"{p_ss:.1f}%"}</strong> &nbsp;·&nbsp; {txt['venue_avg_lbl']}{pi_pct:.1f}%
+        </div>
+      </div>
+      {stage2_card_html}
+    </div>
+
+    <p class="card-summary">{html.escape(card_summary)}</p>
+  </section>
+
+  <section class="visual-grid">
+    <div class="visual-panel">
+      <div class="profile-head">
+        <h2>{txt['curve_h2']}</h2>
+        <span>{html.escape(txt['curve_sub'])}</span>
+      </div>
+      {scurve_svg}
+    </div>
+    <div class="visual-panel">
+      <div class="profile-head">
+        <h2>{txt['profile_h2']}</h2>
+        <span>{html.escape(txt['profile_sub'])}</span>
+      </div>
+      {hex_profile_svg}
+    </div>
+  </section>
+  <p class="scurve-cap">{html.escape(scurve_cap)}</p>
+
+  <footer class="card-footer">
+    <span>{html.escape(txt['card_foot'])}</span>
+  </footer>
+</div>
+
+<!-- ==================== PART II: REVIEW FEEDBACK ==================== -->
+<div class="part-two page-break">
+  <header class="top-rule">
+    <span class="part-tag">{txt['part2']}</span>
+    <span class="top-right">
+      <span class="venue-strong">{html.escape(vm['venue_label'])}</span>
+      <span>{today_str}</span>
+    </span>
+  </header>
+
+  <div class="fb-lead">{html.escape(vm['title'])}</div>
+
+  <section class="ed-row">
+    <div class="ed-left">
+      <div class="ed-num">01</div>
+      <div class="ed-title">{txt['s1_t']}</div>
+      <div class="ed-sub">{txt['s1_s']}</div>
+    </div>
+    <div class="ed-right">
+      <ul class="ed-bullets">{strength_li}</ul>
+    </div>
+  </section>
+
+  <section class="ed-row">
+    <div class="ed-left">
+      <div class="ed-num">02</div>
+      <div class="ed-title">{txt['s2_t']}</div>
+      <div class="ed-sub">{txt['s2_s']}</div>
+    </div>
+    <div class="ed-right">
+      <ol class="rev-list">{weakness_li}</ol>
+    </div>
+  </section>
+
+  <section class="ed-row ed-row-keep">
+    <div class="ed-left">
+      <div class="ed-num">03</div>
+      <div class="ed-title">{txt['s3_t']}</div>
+      <div class="ed-sub">{txt['s3_s']}</div>
+    </div>
+    <div class="ed-right">
+      <div class="committee-block">
+        <div class="committee-head">{txt['champ_h']} <span class="committee-tag">({html.escape(champ_s)})</span></div>
+        <p class="committee-body">{champ_r}</p>
+      </div>
+      <div class="committee-block">
+        <div class="committee-head">{txt['flaw_h']} <span class="committee-tag">({html.escape(flaw_s)})</span></div>
+        <p class="committee-body">{flaw_r}</p>
+      </div>
+    </div>
+  </section>
+
+  {pw_section_html}
+  {stage2_detail_html}
+  {ref_section_html}
+
+  <footer class="fb-note">
+    {html.escape(_comparison_note(payload, is_zh))}
+    {html.escape(txt['fb_note'])}
+  </footer>
+</div>
+
+</body>
+</html>
+"""
+
+
+def review_card_header(part_html: str, venue: str, status_dot: str, status_txt: str) -> str:
+    """Shared masthead for submission checks and scored review cards."""
+    return f"""  <header class="top-rule">
+    <span class="part-tag">{part_html}</span>
+    <span class="top-right">
+      <span class="venue-strong">{html.escape(venue)}</span>
+      <span><span class="status-dot" style="background:{status_dot};"></span>{html.escape(status_txt)}</span>
+    </span>
+  </header>"""
+
+
+def report_styles(*, is_zh: bool, has_stage2: bool) -> str:
+    """Print typography, page geometry and editorial components for all report types."""
+    serif_font = (
+        "'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'Bitstream Charter', Georgia, serif"
+        if is_zh
+        else "'Bitstream Charter', 'Noto Serif', Georgia, serif"
+    )
+    display_font = (
+        "'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'Noto Serif Display', Georgia, serif"
+        if is_zh
+        else "'Noto Serif Display', 'Bitstream Charter', Georgia, serif"
+    )
+    sans_font = (
+        "'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Lato', sans-serif"
+        if is_zh
+        else "'Lato', 'Liberation Sans', -apple-system, BlinkMacSystemFont, sans-serif"
+    )
+
+    return f"""  @page {{
     size: Letter;
     margin: 0.48in 0.62in 0.48in 0.62in;
     @bottom-right {{
@@ -1926,132 +2062,6 @@ def build_report_html(payload: dict[str, Any], *, lang: str = "en") -> str:
     margin: 8px 0 4px;
     letter-spacing: 0.03em;
   }}
-</style>
-</head>
-<body>
-
-<!-- ==================== PART I: REVIEW CARD ==================== -->
-<div class="part-one">
-  <header class="top-rule">
-    <span class="part-tag">{txt['part1']}</span>
-    <span class="top-right">
-      <span class="venue-strong">{html.escape(vm['venue_label'])}</span>
-      <span><span class="status-dot" style="background:{status_dot};"></span>{html.escape(status_txt)}</span>
-    </span>
-  </header>
-
-  {override_note}
-
-  <h1 class="paper-title">{html.escape(vm['title'])}</h1>
-
-  <section class="review-card">
-    <div class="card-hero">
-      <div class="card-left">
-        <div class="eyebrow">{txt['verdict_eye']}</div>
-        <div class="verdict-display" style="color:{accent};">{html.escape(tier_label)}</div>
-      </div>
-      <div class="card-divider"></div>
-      <div class="card-right">
-        <div class="eyebrow">{txt['prob_eye']}</div>
-        <div class="prob-display">{p_main:.1f}%</div>
-        <div class="prob-meta">
-          {txt['range_lbl']}<strong>{lo_main:.1f}%–{hi_main:.1f}%</strong><br/>
-          {txt['ss_lbl']}<strong>{f"{borda_m:.3f}" if is_borda else f"{p_ss:.1f}%"}</strong> &nbsp;·&nbsp; {txt['venue_avg_lbl']}{pi_pct:.1f}%
-        </div>
-      </div>
-      {stage2_card_html}
-    </div>
-
-    <p class="card-summary">{html.escape(card_summary)}</p>
-  </section>
-
-  <section class="visual-grid">
-    <div class="visual-panel">
-      <div class="profile-head">
-        <h2>{txt['curve_h2']}</h2>
-        <span>{html.escape(txt['curve_sub'])}</span>
-      </div>
-      {scurve_svg}
-    </div>
-    <div class="visual-panel">
-      <div class="profile-head">
-        <h2>{txt['profile_h2']}</h2>
-        <span>{html.escape(txt['profile_sub'])}</span>
-      </div>
-      {hex_profile_svg}
-    </div>
-  </section>
-  <p class="scurve-cap">{html.escape(scurve_cap)}</p>
-
-  <footer class="card-footer">
-    <span>{html.escape(txt['card_foot'])}</span>
-  </footer>
-</div>
-
-<!-- ==================== PART II: REVIEW FEEDBACK ==================== -->
-<div class="part-two page-break">
-  <header class="top-rule">
-    <span class="part-tag">{txt['part2']}</span>
-    <span class="top-right">
-      <span class="venue-strong">{html.escape(vm['venue_label'])}</span>
-      <span>{today_str}</span>
-    </span>
-  </header>
-
-  <div class="fb-lead">{html.escape(vm['title'])}</div>
-
-  <section class="ed-row">
-    <div class="ed-left">
-      <div class="ed-num">01</div>
-      <div class="ed-title">{txt['s1_t']}</div>
-      <div class="ed-sub">{txt['s1_s']}</div>
-    </div>
-    <div class="ed-right">
-      <ul class="ed-bullets">{strength_li}</ul>
-    </div>
-  </section>
-
-  <section class="ed-row">
-    <div class="ed-left">
-      <div class="ed-num">02</div>
-      <div class="ed-title">{txt['s2_t']}</div>
-      <div class="ed-sub">{txt['s2_s']}</div>
-    </div>
-    <div class="ed-right">
-      <ol class="rev-list">{weakness_li}</ol>
-    </div>
-  </section>
-
-  <section class="ed-row ed-row-keep">
-    <div class="ed-left">
-      <div class="ed-num">03</div>
-      <div class="ed-title">{txt['s3_t']}</div>
-      <div class="ed-sub">{txt['s3_s']}</div>
-    </div>
-    <div class="ed-right">
-      <div class="committee-block">
-        <div class="committee-head">{txt['champ_h']} <span class="committee-tag">({html.escape(champ_s)})</span></div>
-        <p class="committee-body">{champ_r}</p>
-      </div>
-      <div class="committee-block">
-        <div class="committee-head">{txt['flaw_h']} <span class="committee-tag">({html.escape(flaw_s)})</span></div>
-        <p class="committee-body">{flaw_r}</p>
-      </div>
-    </div>
-  </section>
-
-  {pw_section_html}
-  {stage2_detail_html}
-  {ref_section_html}
-
-  <footer class="fb-note">
-    {html.escape(_comparison_note(payload, is_zh))}
-    {html.escape(txt['fb_note'])}
-  </footer>
-</div>
-
-</body>
-</html>
 """
 
 

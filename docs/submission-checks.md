@@ -4,9 +4,13 @@ Run the check on the final anonymous review PDF before collecting references. It
 
 ```sh
 p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft.pdf --out desk.json
-p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
+p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf --out check.pdf
 p-accept evaluate --venue ICML --year 2027 --candidate draft.pdf
 ```
+
+### Read the one-page card
+
+Use `desk-check --out check.pdf` for a standalone card without model calls. The terminal also prints the complete JSON checklist. **Desk Reject** flags a possible rule violation and explains how to proceed. **Pass** means the automatic checks cleared. The venue still decides eligibility. **Review** calls for manual inspection, for example when the text is incomplete or the edition is unsupported. **Unreadable** means the file needs repair.
 
 ### When a review pauses
 

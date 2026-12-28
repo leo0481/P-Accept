@@ -84,6 +84,43 @@ HEADING = re.compile(
     r"^\s*(?:#+\s*)?(?P<num>\d+(?:\.\d+)*\.?\s+)?"
     + "(?:" + "|".join(f"(?P<{k}>{v})" for k, v in HEADINGS.items()) + r")[.:]?\s*$", re.I
 )
+_INLINE_SECTION = re.compile(
+    r"^(.{2,64}?)(?:[:：]|\s+[-–—])\s+(.+)$"
+)
+_PLACEHOLDER = re.compile(
+    r"^[\s\[({<*_]*(?:to[ -]?do|tbd|placeholder|insert here|to be (?:added|completed|filled in))\b", re.I
+)
+
+
+def _section_lines(pages: list[str]) -> list[tuple[int, str]]:
+    """Recover section boundaries from PDF line breaks while preserving page positions."""
+    lines = [[" ".join(line.split()) for line in page.splitlines()
+              if line.strip() and not line.strip().isdigit()] for page in pages]
+    first = Counter(page[0] for page in lines if page)
+    result = []
+    for number, page in enumerate(lines, 1):
+        start = len(result)
+        i = 0
+        while i < len(page):
+            line = page[i]
+            i += 1
+            inline = _INLINE_SECTION.fullmatch(line)
+            if inline and HEADING.fullmatch(inline[1]):
+                result.extend([(number, inline[1]), (number, inline[2])])
+                continue
+            if len(line) < 60 and i < len(page) and not HEADING.fullmatch(line):
+                joined = line + " " + page[i]
+                if HEADING.fullmatch(joined):
+                    line = joined
+                    i += 1
+            result.append((number, line))
+        # Compare only the first line, after recovering wrapped and inline headings.
+        if (len(result) > start + 1 and first[page[0]] >= 3 and len(page[0]) < 150
+                and not HEADING.fullmatch(result[start][1]) and HEADING.fullmatch(result[start + 1][1])):
+            del result[start]
+    return result
+
+
 TRAILING = {
     "ACL": {"limitations", "ethics"}, "ICML": {"impact", "ai"},
     "ICLR": {"ai", "ethics", "reproducibility"}, "CVPR": {"ai"}, "NEURIPS": {"checklist"},
@@ -185,8 +222,7 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
     sparse = not text.strip() or (pdf and any(len(p.strip()) < 10 for p in pages))
     if sparse:
         add("extraction", "review", "Little or no text on some pages. Inspect scans, figures and missing sections manually.")
-    lines = [(n, " ".join(line.split())) for n, p in enumerate(pages, 1)
-             for line in p.splitlines() if line.strip() and not line.strip().isdigit()]
+    lines = _section_lines(pages)
     marks = {}
     for i, (page, line) in enumerate(lines):
         match = HEADING.fullmatch(line)
@@ -207,7 +243,8 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
         result["main_pages"] = main
         status = "review" if not main or (main > budget and (not limit or boundary == len(lines))) else (
             "risk" if main > budget else "pass")
-        add("length", status, f"Estimated main text: {main} pages. Limit: {budget}. Check mixed pages and section boundaries.")
+        unit = "page" if main == 1 else "pages"
+        add("length", status, f"Estimated {main} {unit} of main text. The limit is {budget}. Check mixed pages and section boundaries.")
     else:
         add("length", "manual", f"Count main content on the rendered PDF. Page budget: {budget or 'unverified'}.")
     if "appendix" in marks and (marks["appendix"][0] < ref or profile == "CVPR"):
@@ -243,9 +280,7 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
             return
         i, p, numbered = marks[key]
         location = f"Page {p}" if pdf else "Text"
-        if i + 1 == len(lines) or HEADING.fullmatch(lines[i + 1][1]) or re.match(
-            r"^(?:todo|tbd|placeholder|insert here)\b", lines[i + 1][1], re.I
-        ):
+        if i + 1 == len(lines) or HEADING.fullmatch(lines[i + 1][1]) or _PLACEHOLDER.match(lines[i + 1][1]):
             add(key, "risk", f"{location}. {title} looks empty or unfinished.")
         elif before_refs and i > ref:
             add(key, "review" if key == "ai" else "risk", f"{location}. Move {title} before references to follow author instructions.")

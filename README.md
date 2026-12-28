@@ -105,7 +105,7 @@ Prefer a guided setup? Run `p-accept gui --port 0 --open --background` for the l
 
 ```bash
 p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft.pdf --out checks.json
-p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf
+p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf --out check.pdf
 ```
 
 This local check needs no model or reference papers. It detects possible problems and lists items only the authors can confirm. The profile uses the target venue even with cross-venue references. See [coverage, policies and limitations](docs/submission-checks.md).

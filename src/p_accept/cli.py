@@ -1381,8 +1381,11 @@ def cmd_desk_check(args: argparse.Namespace) -> int:
         try:
             _check_report_output(path, Path(args.candidate))
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(data + "\n", encoding="utf-8")
-        except (ValueError, OSError) as exc:
+            if path.suffix.lower() == ".pdf":
+                path.write_bytes(warning_pdf(result))
+            else:
+                path.write_text(data + "\n", encoding="utf-8")
+        except (ValueError, OSError, RuntimeError) as exc:
             print(exc, file=sys.stderr)
             return 2
     print(data)
@@ -2376,7 +2379,7 @@ def build_parser() -> argparse.ArgumentParser:
     desk_parser.add_argument("--venue", required=True)
     desk_parser.add_argument("--year", type=int)
     desk_parser.add_argument("--main-page-limit", type=int)
-    desk_parser.add_argument("--out", help="Optional JSON output")
+    desk_parser.add_argument("--out", help="One-page check (.pdf) or JSON output")
     desk_parser.set_defaults(func=cmd_desk_check)
 
     p_eval = sub.add_parser("evaluate", help="Run full blind peer-anchored evaluation & calibrated P(Accept)")

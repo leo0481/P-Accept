@@ -1,67 +1,168 @@
-"""Local, score-free warning page for the submission gate."""
+"""One-page local submission checks, with no scientific verdict or inferred probability."""
 
 from __future__ import annotations
 
 from html import escape
+from pathlib import Path
+import subprocess
+import tempfile
 from typing import Any
 
 import pymupdf
 
+from p_accept import pdf_report
+
 
 TITLE = "Desk rejection warning"
 PAUSE = "Review paused before peer search. No model tokens used."
-NOTE = "These findings may lead to desk rejection. Only the venue can decide. Check the original PDF for possible extraction errors."
-FIX = "Correct any issues in your manuscript and run the check again."
 CONTINUE = (
-    "If the paper meets the requirements, choose Continue anyway in the app or rerun "
-    "the same evaluation with --ignore-desk-warning. Remove --strict-desk if present. "
-    "Continuing uses your configured model and keeps these findings in the report."
+    "If you have checked the paper, choose Continue anyway. "
+    "For the CLI, add --ignore-desk-warning to the original command and omit --strict-desk."
 )
+LABELS = {
+    "length": "Main text", "limitations": "Limitations", "impact": "Impact Statement",
+    "ai": "AI disclosure", "checklist": "Paper checklist", "file_size": "File size",
+    "file": "Document", "extraction": "Text extraction", "policy": "Venue rules",
+    "format": "File format", "references": "References", "order": "Section order",
+}
+CORE = {"length", "limitations", "impact", "ai", "checklist", "file_size"}
 
 
-def _content(desk: dict[str, Any]) -> tuple[str, list[str]]:
-    label = " ".join(str(desk[k]) for k in ("venue", "year", "paper_type") if desk[k])
-    return label, [item["detail"] for item in desk["checks"] if item["status"] == "risk"]
+def _card(desk: dict[str, Any]) -> dict[str, Any]:
+    checks = desk["checks"]
+    risks = [c for c in checks if c["status"] == "risk"]
+    uncertain = [c for c in checks if c["status"] in ("blocked", "review") or c["rule"] in {"policy", "format"}]
+    core = [c for c in checks if c["rule"] in CORE]
+    if desk["counts"].get("blocked"):
+        verdict, color, reason = "Unreadable", "crimson", "The PDF could not be inspected."
+        action = "Repair or unlock the file, then run the check again."
+    elif risks:
+        verdict, color = "Desk Reject", "crimson"
+        reason = f"{len(risks)} possible violations need attention. Check the items marked Fix below."
+        if len(risks) == 1:
+            reason = risks[0]["detail"].split(". Verify the heading")[0].rstrip(".") + "."
+        action = CONTINUE
+    elif uncertain or not core:
+        verdict, color = "Review", "ochre"
+        reason = "The automatic check is inconclusive. Inspect the flagged items in the rendered PDF."
+        action = "Check the venue instructions before continuing. Run the full evaluation when ready."
+    else:
+        verdict, color = "Pass", "green"
+        reason = "The submission cleared the automated checks for this track."
+        action = "You can start the full evaluation. Check author declarations, anonymity and portal requirements separately."
+    rows = list({c["rule"]: c for c in risks + uncertain + core}.values())
+    return dict(
+        venue=" ".join(str(desk[k]) for k in ("venue", "year") if desk[k]),
+        track=desk["paper_type"].title(), verdict=verdict, color=pdf_report.INK[color],
+        reason=reason, action=action, rows=rows, risk=bool(risks),
+    )
 
 
 def warning_markdown(desk: dict[str, Any]) -> str:
-    label, risks = _content(desk)
+    card = _card(desk)
     return "\n\n".join([
-        f"# {TITLE}", escape(label), PAUSE, NOTE, "## Check before submitting",
-        "\n".join(f"- {escape(item)}" for item in risks),
-        "## What to do next", FIX, CONTINUE,
+        f"# {TITLE}", escape(card["venue"]), PAUSE,
+        "## Check before submitting",
+        "\n".join(f'- {escape(c["detail"])}' for c in card["rows"] if c["status"] == "risk"),
+        "## What to do next", "Fix the flagged issues and run the check again.", CONTINUE,
     ]) + "\n"
 
 
-def warning_pdf(desk: dict[str, Any]) -> bytes:
-    """One self-contained A4 page. Only rule messages appear, never manuscript text."""
-    label, risks = _content(desk)
-    ink, muted, rust = "#142e43", "#3f596d", "#a53b1d"
-    rows = "".join(
-        f'<div style="margin-bottom:11pt"><b style="color:{rust}">{i:02d} &nbsp;</b>{escape(item)}</div>'
-        for i, item in enumerate(risks, 1)
-    )
-    html = f"""
-    <div style="font-family:sans-serif;color:{ink};line-height:1.38">
-      <div style="font-size:10pt;color:{muted}"><b>P-ACCEPT</b> &nbsp; / &nbsp; SUBMISSION CHECK &nbsp; / &nbsp; {escape(label)}</div>
-      <div style="margin-top:24pt;color:{rust};font-size:26pt"><b>{TITLE}</b></div>
-      <div style="margin:10pt 0 12pt;padding:12pt;background:#fff1e5;color:{rust}"><b>{PAUSE}</b></div>
-      <div style="color:{muted}">{NOTE}</div>
-      <h3>Check before submitting</h3>
-      {rows}
-      <div style="margin-top:22pt;padding:16pt;background:#edf5f7">
-        <b>Fix and recheck</b>
-        <div style="margin:4pt 0 14pt">{FIX}</div>
-        <b>Continue anyway</b>
-        <div style="margin-top:4pt">{CONTINUE}</div>
+def _row(c: dict[str, str]) -> tuple[str, str, str]:
+    status = {"risk": "Fix", "pass": "Clear", "blocked": "Blocked"}.get(c["status"], "Verify")
+    name = LABELS.get(c["rule"], c["rule"].replace("_", " ").capitalize())
+    detail = c["detail"]
+    if detail.startswith("Could not locate "):
+        section = detail.split(". Verify the heading")[0].removeprefix("Could not locate ")
+        detail = f'Check for “{section}” and add it if missing.'
+    if c["status"] == "pass":
+        detail = detail.replace(" Verify its substance manually.", "").replace(" Verify the live portal.", "")
+        detail = detail.replace(" Check mixed pages and section boundaries.", "")
+    return name, status, detail
+
+
+def _html(card: dict[str, Any]) -> str:
+    ink = pdf_report.INK
+    accent = card["color"]
+    header = pdf_report.review_card_header("Submission check", card["venue"], accent, "Local check")
+    title = TITLE if card["risk"] else "Submission check results"
+    rows = []
+    for item in card["rows"][:6]:
+        name, status, detail = _row(item)
+        color = {"Fix": ink["crimson"], "Clear": ink["green"]}.get(status, ink["ochre"])
+        rows.append(f'<tr><th>{escape(name)}</th><td style="color:{color}"><b>{status}</b></td><td>{escape(detail)}</td></tr>')
+    if len(card["rows"]) > 6:
+        rows.append('<tr><td colspan="3">See the full checklist for additional items to verify.</td></tr>')
+    note = "This check covers the submission file. Only the venue can confirm eligibility or decide on acceptance."
+    if card["risk"]:
+        note = "Review paused. Correct the flagged items and run the check again. Only the venue can decide whether to reject the submission."
+    action = escape(card["action"]).replace("Continue anyway", "<strong>Continue anyway</strong>")
+    for flag in ("--ignore-desk-warning", "--strict-desk"):
+        action = action.replace(flag, f"<code>{flag}</code>")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{title}</title>
+    <style>{pdf_report.report_styles(is_zh=False, has_stage2=False)}
+    .card-left {{flex: .85}}
+    .card-right {{flex: 1.2}}
+    .card-hero {{align-items:center}}
+    .card-summary {{border:0; padding:0}}
+    .card-divider {{min-height:64px}}
+    .verdict-display {{font-size:27pt}}
+    table {{width:100%; border-collapse:collapse; font-size:10pt; line-height:1.4; margin-bottom:23px}}
+    th,td {{text-align:left; vertical-align:top; padding:10px 8px 10px 0; border-bottom:1px solid {ink['rule_soft']}}}
+    th {{width:24%}} td:nth-child(2) {{width:14%}}
+    code {{font:9pt 'Liberation Mono',monospace;white-space:nowrap}}
+    </style></head><body><div class="part-one">
+    {header}
+    <h1 class="paper-title">{title}</h1>
+    <section class="review-card">
+      <div class="card-hero">
+        <div class="card-left"><div class="eyebrow">Screening result</div>
+        <div class="verdict-display" style="color:{accent}">{card['verdict']}</div></div>
+        <div class="card-divider"></div>
+        <div class="card-right"><div class="eyebrow">Reason</div>{escape(card['reason'])}</div>
       </div>
-    </div>"""
+      <p class="card-summary">{note}</p>
+    </section>
+    <div class="profile-head"><h2>Submission requirements</h2><span>{escape(card['track'])} track</span></div>
+    <table>{''.join(rows)}</table>
+    <div class="profile-head"><h2>Next step</h2></div>
+    <p>{action}</p>
+    <footer class="card-footer"><span>P-Accept &middot; Submission check</span><span>No model tokens used</span></footer>
+    </div></body></html>"""
+
+
+def _fallback(card: dict[str, Any]) -> bytes:
+    """Use the same content and Letter geometry when Chrome cannot print."""
+    title = TITLE if card["risk"] else "Submission check results"
+    items = "".join(f"<p><b>{escape(name)} &nbsp; / &nbsp; {status}</b><br>{escape(detail)}</p>"
+                    for name, status, detail in map(_row, card["rows"][:6]))
+    action = escape(card["action"]).replace(" For the CLI,", "<br>For the CLI,")
+    html = f"""<div style="border-top:1px solid black;padding-top:8pt;font-size:10pt">
+    P-ACCEPT &nbsp; / &nbsp; SUBMISSION CHECK &nbsp; &nbsp; {escape(card['venue'])} · {escape(card['track'])}</div>
+    <h2>{title}</h2><div style="padding:14pt;background:{pdf_report.INK['tint']}">
+    <b style="font-family:serif;font-size:25pt;color:{card['color']}">{card['verdict']}</b>
+    <p>{escape(card['reason'])}</p>Only the venue makes the final decision.</div>
+    {items}<hr><h3>Next step</h3>{action}
+    <p>No model tokens used</p>"""
     with pymupdf.open() as doc:
-        page = doc.new_page(width=595, height=842)
-        page.draw_rect((0, 0, 595, 8), color=None, fill=(0.65, 0.23, 0.11))
-        page.insert_htmlbox((44, 42, 551, 786), html, css="body{font-size:12pt;margin:0}")
-        page.draw_line((44, 793), (551, 793), color=(0.77, 0.83, 0.87))
-        page.insert_text((44, 813), "LOCAL CHECK    /    No acceptance score generated", fontsize=9,
-                         color=(0.25, 0.35, 0.43))
+        page = doc.new_page(width=612, height=792)
+        page.insert_htmlbox((45, 35, 567, 755), html, css="body{font-family:sans-serif;font-size:11pt}h2{font-family:serif}")
         doc.subset_fonts()
         return doc.tobytes(garbage=4, deflate=True)
+
+
+def warning_pdf(desk: dict[str, Any]) -> bytes:
+    """Render a single page for any local check, including a standalone pass."""
+    card = _card(desk)
+    chrome = pdf_report._find_chrome_binary()
+    if chrome:
+        try:
+            with tempfile.TemporaryDirectory(prefix="p_accept_desk_") as td:
+                out = Path(td) / "check.pdf"
+                pdf_report._render_via_chrome(_html(card), out, chrome)
+                with pymupdf.open(out) as doc:
+                    if len(doc) == 1:
+                        return out.read_bytes()
+        except (OSError, RuntimeError, subprocess.SubprocessError, pymupdf.FileDataError):
+            pass
+    return _fallback(card)
