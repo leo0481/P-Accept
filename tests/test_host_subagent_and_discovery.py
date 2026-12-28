@@ -219,18 +219,22 @@ def _solve_subagent_task(task: dict) -> dict:
             "brief_rationales": {cand_id: "Strongest paper"} if cand_id else {},
         }
     if stage == "stage_c_prosecutor":
-        return {"charges": []}
+        return {"charges": [{
+            "charge_id": "Q1", "claim_id": "C1", "charge_type": "unablated_confounder",
+            "manuscript_span": "Sec. 4", "challenge": "Was the memory budget held constant?",
+        }]}
     if stage == "stage_c_defender":
-        return {"resolutions": [], "routing_override": {"override": False, "new_contribution_type": None, "new_evidence_paradigm": None, "evidence_reason": "None"}}
-    # stage_c
-    cand_in_a = "SECRET_CAND_BODY_TOKEN" in usr.split("\n[Paper_B]\n", 1)[0]
-    return {
-        "value_comparison": "Candidate wins on value",
-        "credibility_comparison": "Candidate wins on rigor",
-        "routing_override_note": "None",
-        "winner": "A" if cand_in_a else "B",
-        "verdict_reason": "Candidate outperforms peer",
-    }
+        return {
+            "resolutions": [{
+                "charge_id": "Q1", "verification_status": "supported", "impact": "none",
+                "evidence_span": "Table 1", "affected_claims": ["C1"], "resolution_note": "Equal VRAM.",
+            }],
+            "routing_override": {
+                "override": False, "new_contribution_type": None, "new_evidence_paradigm": None,
+                "evidence_reason": "None",
+            },
+        }
+    pytest.fail(f"Unexpected subagent task: {stage}")
 
 
 def test_host_subagent_end_to_end_zero_leak_and_stage2(tmp_path: Path, monkeypatch) -> None:
@@ -378,6 +382,7 @@ def test_host_subagent_end_to_end_zero_leak_and_stage2(tmp_path: Path, monkeypat
     assert rc_final == 0
 
     payload = json.loads(out_pdf.with_suffix(".json").read_text(encoding="utf-8"))
+    assert payload["technical_reviews"][0]["resolutions"][0]["charge_id"] == "Q1"
     assert payload["protocol_audit"]["offline_isolation_mode"] == "host_subagent"
     assert payload["protocol_audit"]["vision"] is True
     assert payload["ranking"]["model"] == "host-subagent:gemini-4-hydrogen"

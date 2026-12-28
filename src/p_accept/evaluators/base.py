@@ -54,7 +54,7 @@ _POST_SUBSCORES_KEYS: frozenset[str] = frozenset(
 
 def _repair_json_structure(candidate: str) -> str:
     """Conservatively repair common LLM single-line JSON brace slips before fallback parsing."""
-    s = re.sub(r",\s*([}\]])", r"\1", candidate.strip())
+    s = candidate.strip()
     out: list[str] = []
     stack: list[list[Any]] = []
     in_str = False
@@ -211,14 +211,14 @@ def extract_json_object(text: str) -> dict[str, Any]:
             if isinstance(obj, dict):
                 return obj
         except json.JSONDecodeError:
-            # Remove trailing commas before } or ]
-            cleaned = re.sub(r",\s*([}\]])", r"\1", candidate)
+            # Preserve quoted text (including escaped quotes) while removing trailing commas.
+            cleaned = re.sub(r'("(?:[^"\\]|\\.)*")|,\s*(?=[}\]])', r"\1", candidate)
             try:
                 obj = json.loads(cleaned)
                 if isinstance(obj, dict):
                     return obj
             except json.JSONDecodeError:
-                repaired = _repair_json_structure(candidate)
+                repaired = _repair_json_structure(cleaned)
                 try:
                     obj = json.loads(repaired)
                     if isinstance(obj, dict):
@@ -314,9 +314,54 @@ class CheckpointStore:
                     f.flush()
             self._cache[key] = entry
 
+    def is_vision_unsupported(self, evaluator: BaseOfflineEvaluator) -> bool:
+        """Return True if a prior run recorded a runtime vision fallback for this evaluator."""
+        key = self.make_key("evaluator_vision_unsupported_v1", *self.evaluator_key_parts(evaluator))
+        rec = self.get(key)
+        return bool(isinstance(rec, dict) and rec.get("vision_unsupported") is True)
+
+    def mark_vision_unsupported(self, evaluator: BaseOfflineEvaluator) -> None:
+        """Idempotently persist that this evaluator rejected image inputs at runtime."""
+        key = self.make_key("evaluator_vision_unsupported_v1", *self.evaluator_key_parts(evaluator))
+        rec = self.get(key)
+        if isinstance(rec, dict) and rec.get("vision_unsupported") is True:
+            return
+        self.put(
+            key,
+            {
+                "vision_unsupported": True,
+                "provider": evaluator.provider,
+                "model": evaluator.model,
+            },
+        )
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._cache)
+
+
+def effective_vision_support(
+    evaluator: BaseOfflineEvaluator,
+    checkpoint: CheckpointStore | None = None,
+) -> bool:
+    """Check live and checkpointed vision support, latching False after a persisted fallback."""
+    lock = getattr(evaluator, "_state_lock", None)
+    if lock is not None:
+        with lock:
+            supported = bool(getattr(evaluator, "supports_vision", True))
+    else:
+        supported = bool(getattr(evaluator, "supports_vision", True))
+    if not supported:
+        return False
+    if checkpoint is not None and checkpoint.is_vision_unsupported(evaluator):
+        # Latch on the live instance so subsequent papers skip checkpoint lookups.
+        if lock is not None:
+            with lock:
+                evaluator.supports_vision = False
+        else:
+            evaluator.supports_vision = False
+        return False
+    return True
 
 
 class BaseOfflineEvaluator(ABC):

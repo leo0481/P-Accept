@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 import hashlib
 import math
 import random
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -381,6 +381,12 @@ def compute_symmetric_borda(
     )
 
 
+def damped_min_core(novelty: float, methodology: float, experiments: float) -> float:
+    """Average the two lowest core percentiles so a single weak dimension has limited influence."""
+    low, second, _ = sorted((novelty, methodology, experiments))
+    return 0.5 * low + 0.5 * second
+
+
 @dataclass
 class ComparativeRankResult:
     """Aggregated Stage B peer-anchored comparative ranking outputs for one candidate."""
@@ -450,8 +456,7 @@ class ComparativeRankResult:
         # Damped weakest-link across core dimensions: prevents a single localized weak axis
         # (e.g. empirical experiments on a pure-theory paper) from double-crushing a standout paper,
         # while still strongly penalizing papers weak on 2+ core axes.
-        core_sorted = sorted((r_nov, r_meth, r_exp))
-        r_min_core = 0.5 * core_sorted[0] + 0.5 * core_sorted[1]
+        r_min_core = damped_min_core(r_nov, r_meth, r_exp)
         r_veto = self.dim_percentiles.get("veto_resistance", r_min_core)
         return {
             "r_overall": self.dim_percentiles["overall"],
@@ -945,7 +950,7 @@ def _run_dim_fork(
         elif dim == "overall":
             sys_prompt = load_v41_prompt_text("v41_stage_b_overall_system")
             suffix = RANKING_V41_OVERALL_SUFFIX.format(n_papers=n_items, rubric=v41_rubric_txt)
-            max_tok = 650
+            max_tok = 1000 if n_items >= 10 else 650
         else:
             sys_prompt = load_v41_prompt_text("v41_stage_b_credibility_system")
             suffix = RANKING_V41_DIM_SUFFIX.format(
@@ -957,7 +962,7 @@ def _run_dim_fork(
         if dim == "overall":
             overall_tpl = RANKING_RULER_OVERALL_SUFFIX if is_ruler else RANKING_FORK_OVERALL_SUFFIX
             suffix = overall_tpl.format(n_papers=n_items, rubric=DIM_RUBRICS["overall"])
-            max_tok = 650 if is_ruler else 1600
+            max_tok = (1000 if n_items >= 10 else 650) if is_ruler else 1600
         else:
             dim_tpl = RANKING_RULER_DIM_SUFFIX if is_ruler else RANKING_FORK_DIM_SUFFIX
             suffix = dim_tpl.format(
@@ -1063,7 +1068,9 @@ def _execute_independent_dims(
     if screener is None:
         warmup_tasks = [(s, "overall") for s in perm_specs]
         fanout_tasks = [(s, d) for s in perm_specs for d in other_dims if s["perm_idx"] < _perm_cap(d)]
-        if getattr(evaluator, "supports_kv_cache", True):
+        # v4_1 forks render distinct aspect-isolated prefixes and system prompts, so
+        # there is no shared KV-cache prefix for an overall warmup barrier to populate.
+        if getattr(evaluator, "supports_kv_cache", True) and prompt_version != V41_PROMPT_VERSION:
             warmup_out = _run_batch(warmup_tasks)
             fanout_out = _run_batch(fanout_tasks)
         else:
@@ -2154,6 +2161,28 @@ def should_escalate_v41_stage_c(
     return bool(reasons), reasons
 
 
+def _complete_validated_v41_step(
+    evaluator: BaseOfflineEvaluator,
+    prompt_spec: tuple[str, str, int],
+    validator: Callable[[dict[str, Any]], dict[str, Any]],
+    step_name: str,
+) -> dict[str, Any]:
+    """Run a v4_1 JSON step with one retry on schema/coverage ValueError."""
+    sys_prompt, user_prompt, max_tokens = prompt_spec
+    attempt_prompt = user_prompt
+    last_err: ValueError | None = None
+    for attempt in range(2):
+        resp = evaluator.complete_json(sys_prompt, attempt_prompt, temperature=0.0, max_tokens=max_tokens)
+        try:
+            return validator(resp.parsed or {})
+        except ValueError as exc:
+            last_err = exc
+            if attempt == 0:
+                # Append hint at the tail so the KV-cache prefix stays intact for attempt 2.
+                attempt_prompt = f"{user_prompt}\n\n[Schema validation error on previous attempt: {exc}. Return strictly valid JSON satisfying all required fields and IDs.]"
+    raise ValueError(f"{step_name} failed schema validation: {last_err}") from last_err
+
+
 def _is_excerpt_truncated(ex_text: str) -> bool:
     return any(
         marker in ex_text
@@ -2186,6 +2215,7 @@ def _with_stage_c_vis(brief: str, ex_text: str) -> str:
 def _challenge_and_defend(
     pk: str, pex: str, pbrief: str, def_ctx: str,
     evaluator: BaseOfflineEvaluator, checkpoint: CheckpointStore | None,
+    *, candidate_only: bool,
 ) -> dict[str, Any] | None:
     """Isolated C1/C2 with the original cache keys, including host resume."""
     p_sys = load_v41_prompt_text("v41_stage_c_prosecutor_system")
@@ -2212,10 +2242,16 @@ def _challenge_and_defend(
                 record_template={"model": f"{evaluator.provider}:{evaluator.model}"},
             )
             return None
-        resp_p = evaluator.complete_json(p_sys, p_usr, temperature=0.0, max_tokens=700)
-        pros_parsed = validate_v41_prosecutor_payload(resp_p.parsed or {})
+        pros_parsed = _complete_validated_v41_step(
+            evaluator, (p_sys, p_usr, 700), validate_v41_prosecutor_payload,
+            f"Stage C1 Prosecutor ({pk})",
+        )
         if checkpoint is not None:
             checkpoint.put(p_ck, {"paper_key": pk, "parsed": pros_parsed})
+
+    if candidate_only and not pros_parsed["charges"]:
+        # Only legacy full arbitration needs a routing override without charges.
+        return {"charges": [], "resolutions": []}
 
     import json as _json
     charges_str = _json.dumps(pros_parsed, ensure_ascii=False, indent=2)
@@ -2224,12 +2260,15 @@ def _challenge_and_defend(
     d_ck = CheckpointStore.make_key("v41_c2_def", d_dig, *CheckpointStore.evaluator_key_parts(evaluator), d_usr_sha)
     def_parsed = None
     expected_cids = {c["charge_id"] for c in pros_parsed["charges"] if c.get("charge_id")}
+
+    def _validate_defender(raw: dict[str, Any]) -> dict[str, Any]:
+        return validate_v41_defender_charge_coverage(validate_v41_defender_payload(raw), expected_cids)
+
     if checkpoint is not None:
         c_d = checkpoint.get(d_ck)
         if isinstance(c_d, dict) and isinstance(c_d.get("parsed"), dict):
             try:
-                cand_def = validate_v41_defender_payload(c_d["parsed"])
-                def_parsed = validate_v41_defender_charge_coverage(cand_def, expected_cids)
+                def_parsed = _validate_defender(c_d["parsed"])
             except ValueError:
                 def_parsed = None
     if def_parsed is None:
@@ -2243,12 +2282,12 @@ def _challenge_and_defend(
                 },
             )
             return None
-        resp_d = evaluator.complete_json(d_sys, d_usr, temperature=0.0, max_tokens=800)
-        def_parsed = validate_v41_defender_payload(resp_d.parsed or {})
-        validate_v41_defender_charge_coverage(def_parsed, expected_cids)
+        def_parsed = _complete_validated_v41_step(
+            evaluator, (d_sys, d_usr, 800), _validate_defender,
+            f"Stage C2 Defender ({pk})",
+        )
         if checkpoint is not None:
             checkpoint.put(d_ck, {"paper_key": pk, "parsed": def_parsed})
-
 
     return {"charges": pros_parsed["charges"], **def_parsed}
 
@@ -2265,7 +2304,9 @@ def run_candidate_verification(
     context = dossier.render_v41_claims_context(
         stage_c_truncated=True if _is_excerpt_truncated(excerpt) else None
     ).strip()
-    result = _challenge_and_defend(dossier.paper_key, excerpt, brief, context, evaluator, checkpoint)
+    result = _challenge_and_defend(
+        dossier.paper_key, excerpt, brief, context, evaluator, checkpoint, candidate_only=True,
+    )
     if result is None:
         raise SubagentTasksPending("stage_c_isolated_pd", evaluator.consume_pending_tasks())
     return result
@@ -2364,7 +2405,8 @@ def run_direct_pairwise_verification(
         def _run_pd(item: tuple[str, str, str]) -> tuple[str, str, list[dict[str, Any]]]:
             pk, pex, pbrief = item
             def_parsed = _challenge_and_defend(
-                pk, pex, pbrief, _neutral_defender_context(pk, pbrief, pex), evaluator, checkpoint
+                pk, pex, pbrief, _neutral_defender_context(pk, pbrief, pex), evaluator, checkpoint,
+                candidate_only=v41_c1_c2_candidate_only,
             )
             if def_parsed is None:
                 return pk, "", []

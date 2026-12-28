@@ -28,7 +28,7 @@ Use **Save** unless the user requests another mode. Let the CLI choose the numbe
 | Standard | `--token-mode standard` | 10 | 3 | C1/C2 on the candidate only |
 | Min | `--token-mode min` | 6 | 1 | Same as Save |
 
-All modes rank all six dimensions, including veto resistance. Standard repeats all six rankings. Save and Min rank clarity and veto resistance once even with additional permutations. Stage C has two steps in every mode.
+All modes rank all six dimensions, including veto resistance. Standard repeats all six rankings. Save and Min rank clarity and veto resistance once even with additional permutations. In every mode, Stage C runs C1 and skips C2 if C1 raises no challenges.
 
 **Requirements for every mode**
 - Use at least the selected mode’s `K` unique, valid prior-year accepted papers (at least four pages each) and at least its `M` permutations. Exclude the candidate and duplicate PDFs.
