@@ -19,6 +19,7 @@ PROFILES = {
     ]),
     ("ICML", 2027): (8, [
         "https://icml.cc/Conferences/2027/AuthorInstructions",
+        "https://media.icml.cc/Conferences/ICML2027/styles/icml2027.zip",
         "https://icml.cc/Conferences/2027/CallForPapers",
         "https://icml.cc/Conferences/2027/UseOfGenerativeAIByAuthors",
     ]),
@@ -127,7 +128,82 @@ TRAILING = {
 }
 
 
-def _scan_pdf(path: Path, profile: str, add) -> list[str]:
+def _icml_page(page, number: int, text: str) -> tuple[str, dict[str, bool]]:
+    """Visible anchors measured in points on the official ICML 2027 review example."""
+    rules = [d["rect"].y0 for d in page.get_drawings()
+             if abs(d["rect"].x0 - 55.4) <= 5 and abs(d["rect"].width - 486) <= 6
+             and d["rect"].height <= 2]
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    lines = [line for block in page.get_text("dict", flags=flags)["blocks"]
+             for line in block.get("lines", [])]
+    ruler = set()
+    left = right = wide = typeset = 0
+    header = anonymous = False
+    for line in lines:
+        x, y, end, _ = line["bbox"]
+        value = "".join(s["text"] for s in line["spans"]).strip()
+        if 105 < y < 240 and re.match(r"Anonymous\s+Authors(?:\b|\d)", value, re.I):
+            anonymous = True
+        if end < 46 and re.fullmatch(r"\d{3,4}", value):
+            ruler.add(value)
+        if 30 < y < 56 and x > 45 and len(value) > 2:
+            header = True
+        if not (65 < y < 728 and len(value) >= 25):
+            continue
+        if x < 80 and end > 350:
+            wide += 1
+        if (abs(x - 55.4) < 13 and end <= 296) or (abs(x - 307.4) < 13 and end <= 549):
+            if x < 296:
+                left += 1
+            else:
+                right += 1
+            if any(9.5 <= s["size"] <= 10.5 and re.search("times|nimbusrom|termes", s["font"], re.I)
+                   for s in line["spans"]):
+                typeset += 1
+    running = header and any(abs(y - 57.6) < 4 for y in rules)
+    if number > 1 and running:
+        # A running title above References must not add a main-text page.
+        text = page.get_text(clip=pymupdf.Rect(0, 62, page.rect.width, page.rect.height))
+    normalized = " ".join(re.sub(r"-\s*\n", "", text.lower()).split())
+    return text, {
+        "letter": abs(page.rect.width - 612) <= 3 and abs(page.rect.height - 792) <= 3,
+        "title": (any(abs(y - 72.5) < 4 for y in rules) and any(105 < y < 200 for y in rules)
+                  and anonymous),
+        "notice": "under review by the international conference on machine learning" in normalized,
+        "ruler": len(ruler) >= 45,
+        "running": running,
+        "columns": min(left, right) >= 6 and left + right >= 24 and wide < 8,
+        "body": typeset >= 15,
+    }
+
+
+def _icml_layout(pages: list[dict[str, bool]], main: int, add):
+    """Require a review layout across the body, allowing figures and a short final page."""
+    first = pages[0]
+    missing = []
+    if not all(p["letter"] for p in pages):
+        missing.append("US Letter")
+    if not first["title"]:
+        missing.append("anonymous title block")
+    if not first["notice"]:
+        missing.append("review notice")
+    # Permit a minority of float-heavy pages, but require review marks throughout.
+    body = pages[:main]
+    if any(not p["ruler"] for p in body):
+        missing.append("line numbers")
+    if any(not p["running"] for p in body[1:]):
+        missing.append("running header")
+    if sum(p["columns"] for p in body) <= main // 2:
+        missing.append("two-column body")
+    if sum(p["body"] for p in body) <= main // 2:
+        missing.append("10 pt Times text")
+    if missing:
+        add("layout", "risk", "Use the official ICML 2027 review template. Check " + ", ".join(missing) + ".")
+    else:
+        add("layout", "pass", "Visible features match the ICML 2027 review layout. Confirm the style file.")
+
+
+def _scan_pdf(path: Path, profile: str, add, layout) -> list[str]:
     """Return extracted pages to this process only. Restrict diagnostics to counts and locations."""
     pages, sizes, margins, hidden, fonts, uris = [], [], [], [], set(), []
     with pymupdf.open(path) as doc:
@@ -138,7 +214,11 @@ def _scan_pdf(path: Path, profile: str, add) -> list[str]:
         add("metadata", "review" if named else "pass",
             "Clear identifying PDF author metadata." if named else "No obvious author value in PDF metadata.")
         for n, page in enumerate(doc, 1):
-            pages.append(page.get_text())
+            text = page.get_text()
+            if profile == "ICML":
+                text, cues = _icml_page(page, n, text)
+                layout.append(cues)
+            pages.append(text)
             uri_list = [a.get("uri", "") or "" for a in page.get_links()]
             uris.extend(uri_list)
             rect = page.rect
@@ -204,9 +284,10 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
         if name in {"EMNLP", "ACL", "NAACL"}:
             add("nlp", "manual", "Confirm ARR route, short or long limit, Limitations, Responsible NLP checklist and service requirements.")
     pdf = path.suffix.lower() == ".pdf"
+    layout = []
     if pdf:
         try:
-            pages = _scan_pdf(path, profile, add)
+            pages = _scan_pdf(path, profile, add, layout)
         except (ValueError, RuntimeError, OSError, pymupdf.FileDataError):
             add("file", "blocked", "Cannot inspect the submission PDF. Check encryption, file integrity and access.")
             return finish()
@@ -244,7 +325,18 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
         status = "review" if not main or (main > budget and (not limit or boundary == len(lines))) else (
             "risk" if main > budget else "pass")
         unit = "page" if main == 1 else "pages"
-        add("length", status, f"Estimated {main} {unit} of main text. The limit is {budget}. Check mixed pages and section boundaries.")
+        detail = f"Estimated {main} {unit} of main text. The limit is {budget}."
+        if limit:
+            minimum = limit - 2
+            result["local_min_pages"] = minimum
+            if main < minimum:
+                status = "risk"
+                detail += f" P-Accept flags drafts below {minimum} pages as a local precaution."
+            else:
+                detail += f" P-Accept minimum is {minimum}."
+        add("length", status, detail + " Check mixed pages and section boundaries.")
+        if layout:
+            _icml_layout(layout, main, add)
     else:
         add("length", "manual", f"Count main content on the rendered PDF. Page budget: {budget or 'unverified'}.")
     if "appendix" in marks and (marks["appendix"][0] < ref or profile == "CVPR"):
@@ -259,6 +351,10 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
         "template": (r"your paper title|author name\s+affiliation|insert (?:abstract|title) here",
                      "Remove remaining template placeholders."),
     }
+    # The anonymous review style prints this exact placeholder in the correspondence footnote.
+    if profile == "ICML" and pdf:
+        footnote = r"Correspondence to:\s*Anonymous\s+Au(?:-\s*)?thor\s*<anon\.email@domain\.com>"
+        pages[0] = re.sub(footnote, "Anonymous correspondence", pages[0], count=1)
     for rule, (pattern, action) in patterns.items():
         hits = [i for i, p in enumerate(pages, 1) if re.search(pattern, p, re.I)]
         add(rule + "_scan", "review" if hits else "pass", (action + (f" Pages {hits[:8]}." if pdf else ""))

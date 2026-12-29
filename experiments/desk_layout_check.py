@@ -1,8 +1,9 @@
 """Offline paired screen on real PDF layouts with controlled submission endings.
 
 Use only local PDFs. Preserve the first two pages in a temporary directory, then
-append an artificial ending with or without one required section. Known labels
-apply to these edits, never to the original paper or editorial decision.
+append an artificial ending with or without one required section. Labels apply
+only to the disclosure rule. The short extracts cannot pass the full length and
+layout checks. Record all risks in a separate column.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ def compare_layouts(folder: Path, output: Path) -> Counter:
     counts = Counter()
     with tempfile.TemporaryDirectory() as td, output.open("w", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["layout", "venue", "disclosure", "expected", "actual", "risks", "outcome"])
+        writer.writerow(["layout", "venue", "disclosure", "expected_ai", "actual_ai", "risks", "outcome"])
         for i, source in enumerate(files, 1):
             venue = "ICLR" if i % 2 else "ICML"
             heading = "AI use statement" if venue == "ICLR" else "AI Disclosure Statement"
@@ -44,9 +45,9 @@ def compare_layouts(folder: Path, output: Path) -> Counter:
                         doc.save(path)
                     desk = inspect_submission(path, venue, 2027)
                     risks = [c["rule"] for c in desk["checks"] if c["status"] == "risk"]
-                    expected = "continue" if present else "pause"
-                    actual = "pause" if risks else "continue"
-                    label = ("FP" if present else "TP") if risks else ("TN" if present else "FN")
+                    expected = "clear" if present else "risk"
+                    actual = "risk" if "ai" in risks else "clear"
+                    label = ("FP" if present else "TP") if "ai" in risks else ("TN" if present else "FN")
                     if desk["counts"].get("blocked"):
                         actual = label = "blocked"
                     counts[label] += 1

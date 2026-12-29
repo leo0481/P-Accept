@@ -71,6 +71,9 @@ def case_text(track, variant):
         expected = {"length", rule}
     else:
         expected = {rule} if variant in INVALID else set()
+    if venue == "ICML":
+        # These single-column snippets deliberately lack the review template.
+        expected.add("layout")
     return body, expected
 
 
@@ -98,12 +101,12 @@ def test_card_is_one_page_and_score_free_without_chrome(tmp_path, monkeypatch, o
     from p_accept import cli, pdf_report
     monkeypatch.setattr(pdf_report, "_find_chrome_binary", lambda: None)
     candidate, output = tmp_path / "draft.pdf", tmp_path / "check.pdf"
-    trial(candidate, TRACKS[3], "missing_and_long" if outcome == "Desk Reject" else "at_limit")
+    trial(candidate, TRACKS[0], "missing_and_long" if outcome == "Desk Reject" else "at_limit")
     if outcome == "Unreadable":
         candidate.write_bytes(b"not a PDF")
     year = "2025" if outcome == "Review" else "2027"
     rc = cli.main(["desk-check", "--candidate", str(candidate), "--out", str(output),
-                   "--venue", "ICML", "--year", year])
+                   "--venue", "ACL", "--year", year])
     assert rc == (2 if outcome == "Unreadable" else 0)
     with pymupdf.open(output) as doc:
         assert len(doc) == 1
@@ -122,3 +125,76 @@ def test_submission_check_shares_print_template(tmp_path):
     assert pdf_report.report_styles(is_zh=False, has_stage2=False) in html
     assert 'class="review-card"' in html and 'class="top-rule"' in html
     assert "Desk Reject" in html and "AI Disclosure Statement" in html
+
+
+def icml_geometry(path, count=6, defect=None):
+    """Independent geometry fixtures for CI. No TeX installation or external PDFs needed."""
+    with pymupdf.open() as doc:
+        for n in range(count + 1):
+            p = doc.new_page(width=595 if defect == "size" else 612, height=792)
+            if not (n == 2 and defect == "ruler"):
+                p.insert_text((25, 76), "\n".join(f"{55*n+i:03}" for i in range(55)), fontsize=9, lineheight=1.32)
+            if n == 0:
+                if defect != "rules":
+                    for y in (72.5, 117.5):
+                        p.draw_line((55, y), (541, y))
+                # The word Abstract in a paper title must not truncate the author block.
+                p.insert_text((160, 100), "Abstract Reasoning and Retrieval", fontsize=14)
+                p.insert_text((242, 141), "Anonymous Authors" if defect != "named" else "First Author")
+                p.insert_text((142, 178), "Abstract")
+                if defect != "notice":
+                    p.insert_text((55, 695), "Correspondence to: Anonymous Au-\nthor <anon.email@domain.com>.\n"
+                                  "Preliminary work. Under review by the International Conference\n"
+                                  "on Machine Learning (ICML). Do not distribute.", fontsize=8)
+            elif not (defect == "header" and n == 1):
+                p.insert_text((200, 52), "Search under variations in spelling", fontsize=9)
+                p.draw_line((55, 57.6), (541, 57.6))
+            if n == count:
+                p.insert_text((55, 80), "Impact Statement\nSearch errors harm users.\nAI Disclosure Statement\n"
+                              "No generative tools were used.\nReferences\nA previous comparison of search systems.")
+            else:
+                for x in ([55] if defect == "single" else [55, 307]):
+                    lines = 2 if defect == "sparse" else 36
+                    p.insert_text((x, 195 if not n else 87), "Each search uses the same collection of titles.\n"*lines,
+                                  fontname="helv" if defect == "font" else "tiro", fontsize=10, lineheight=1.2)
+                if defect == "email" and not n:
+                    p.insert_text((55, 653), "Contact someone@example.org")
+        doc.save(path)
+    return inspect_submission(path, "ICML", 2027)
+
+
+@pytest.mark.parametrize("count", [1, 5, 6, 7, 8, 9])
+def test_icml_length_excludes_running_title_and_declarations(tmp_path, count):
+    from p_accept.desk_warning import _card
+    d = icml_geometry(tmp_path / "review.pdf", count)
+    assert d["main_pages"] == count and d["local_min_pages"] == 6
+    assert _card(d)["verdict"] == ("Pass" if 6 <= count <= 8 else "Desk Reject")
+    assert {c["rule"] for c in d["checks"] if c["status"] == "risk"} == (
+        set() if 6 <= count <= 8 else {"length"})
+
+
+@pytest.mark.parametrize("defect", ["single", "font", "sparse", "rules", "notice", "ruler", "header", "named", "size"])
+def test_full_length_with_wrong_format_pauses(tmp_path, defect):
+    d = icml_geometry(tmp_path / "review.pdf", defect=defect)
+    assert {c["rule"] for c in d["checks"] if c["status"] == "risk"} == {"layout"}
+
+
+def test_anonymous_footnote_does_not_hide_other_addresses(tmp_path):
+    d = icml_geometry(tmp_path / "review.pdf", defect="email")
+    assert {c["rule"] for c in d["checks"] if c["status"] == "review"} == {"email_scan"}
+
+
+@pytest.mark.parametrize("track", TRACKS)
+@pytest.mark.parametrize("offset", [-3, -2])
+def test_local_floor_per_profile(tmp_path, track, offset):
+    venue, year, kind, limit, *_ = track
+    pages, _ = case_text(track, "at_limit")
+    path = tmp_path / "paper.pdf"
+    with pymupdf.open() as doc:
+        for text in pages[:limit+offset] + pages[-1:]:
+            doc.new_page().insert_text((80, 100), text)
+        doc.save(path)
+    d = inspect_submission(path, venue, year, paper_type=kind)
+    assert d["local_min_pages"] == limit-2
+    length = next(c for c in d["checks"] if c["rule"] == "length")
+    assert length["status"] == ("risk" if offset == -3 else "pass")

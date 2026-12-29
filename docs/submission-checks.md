@@ -31,6 +31,8 @@ Review and manual items are advisory. An unreadable file must be repaired even i
 
 Profiles cover research submissions for review. Use `--paper-type other` to avoid applying a main-track policy to a workshop, position paper, final copy or other track. An unrecognized year gets general screening. A supplied page budget is advisory outside a verified profile. A different peer venue never changes the target rules. Recheck official pages for changes after 27 December 2026.
 
+For a PDF with a verified page limit, P-Accept pauses if the estimated main text is more than two pages short of the limit. This local readiness check is separate from the conference maximum. For example, ICML 2027 clears the length check at six through eight main pages and ACL short at two through four. A legitimately concise paper can continue after confirmation. A bibliography or appendix after References does not fill the gap. Text files and uncertain extraction need manual inspection.
+
 ### ACL 2027 via ARR
 
 Long papers default to eight pages. Short papers use four and require `--paper-type short` on both commands. Check that the dedicated Limitations section follows the main content, precedes references and adds no methods or results. Ethical considerations are optional. The checker looks for the required heading, apparent empty content, position and mixed pages. It also checks A4, possible margin breaches, contact details, PDF author metadata, repository links and tracking services. Inspect the actual layout, citations, download privacy and supplementary files by hand. [ARR call](https://aclrollingreview.org/cfp) · [ACL layout](https://acl-org.github.io/ACLPUB/formatting.html)
@@ -39,7 +41,9 @@ Verify commitment eligibility, previous versions, revisions, overlapping submiss
 
 ### ICML 2027 main track
 
-The main paper has eight pages. Use the review LaTeX style and one submission PDF with references and appendices. The author instructions give a 50 MB submission limit. Check the live portal as well. Confirm the impact discussion, substantive AI use or explicit absence of such use, anonymous supporting code and supplementary manuscripts. [Author instructions](https://icml.cc/Conferences/2027/AuthorInstructions)
+The main paper can use up to eight pages. Use the review LaTeX style and one submission PDF with references and appendices. The author instructions give a 50 MB submission limit. Check the live portal as well. Confirm the impact discussion, substantive AI use or explicit absence of such use, anonymous supporting code and supplementary manuscripts. [Author instructions](https://icml.cc/Conferences/2027/AuthorInstructions)
+
+Compile with the [official review package](https://media.icml.cc/Conferences/ICML2027/styles/icml2027.zip). The local screen compares US Letter dimensions, the anonymous title block and rules, review notice, line numbers and running headers against the [official example](https://media.icml.cc/Conferences/ICML2027/styles/example_paper.pdf). A majority of main pages must show the expected two-column geometry and 10-point Times body. A PDF cannot prove which style file produced it. Figure-heavy pages, unusual font names or flattened text can confuse these tests. Inspect the PDF and source before overriding a warning.
 
 An unnumbered AI Disclosure Statement before References satisfies both official descriptions. The AI policy allows either side of References, so a later heading prompts review. The check also flags an absent or apparently empty Impact Statement and asks about payment or waiver, reviewer eligibility, caps, conflicts, dual submissions and registrations. [AI policy](https://icml.cc/Conferences/2027/UseOfGenerativeAIByAuthors) · [ICML 2027 call](https://icml.cc/Conferences/2027/CallForPapers)
 

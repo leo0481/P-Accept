@@ -20,12 +20,13 @@ CONTINUE = (
     "For the CLI, add --ignore-desk-warning to the original command and omit --strict-desk."
 )
 LABELS = {
+    "layout": "Review layout",
     "length": "Main text", "limitations": "Limitations", "impact": "Impact Statement",
     "ai": "AI disclosure", "checklist": "Paper checklist", "file_size": "File size",
     "file": "Document", "extraction": "Text extraction", "policy": "Venue rules",
     "format": "File format", "references": "References", "order": "Section order",
 }
-CORE = {"length", "limitations", "impact", "ai", "checklist", "file_size"}
+CORE = {"layout", "length", "limitations", "impact", "ai", "checklist", "file_size"}
 
 
 def _card(desk: dict[str, Any]) -> dict[str, Any]:
@@ -38,9 +39,15 @@ def _card(desk: dict[str, Any]) -> dict[str, Any]:
         action = "Repair or unlock the file, then run the check again."
     elif risks:
         verdict, color = "Desk Reject", "crimson"
-        reason = f"{len(risks)} possible violations need attention. Check the items marked Fix below."
+        reason = f"{len(risks)} items need attention. Check the items marked Fix below."
         if len(risks) == 1:
             reason = risks[0]["detail"].split(". Verify the heading")[0].rstrip(".") + "."
+            if risks[0]["rule"] == "layout":
+                reason = "The PDF does not match the expected anonymous review layout."
+            elif risks[0]["rule"] == "length" and desk.get("local_min_pages"):
+                reason = ("This draft is below P-Accept’s local minimum. The venue may allow shorter papers."
+                          if desk["main_pages"] < desk["local_min_pages"] else
+                          "The estimated main text exceeds the venue’s page limit.")
         action = CONTINUE
     elif uncertain or not core:
         verdict, color = "Review", "ochre"

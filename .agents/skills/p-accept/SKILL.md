@@ -87,7 +87,7 @@ Stage D uses the listwise calibrator (`references/calibration_weights_v41_lw.jso
 
 ### Step 1 — Check the submission and assemble the prior-year reference pool
 
-Before collecting peers, run `p-accept desk-check --candidate draft.pdf --venue ICML --year 2027` with the actual target and year. For ACL short papers use `--paper-type short` on both commands. ACL defaults to long. Use `--paper-type other` for unsupported tracks. Inspect the returned findings even when the exit code is 0.
+Before collecting peers, run `p-accept desk-check --candidate draft.pdf --venue ICML --year 2027` with the actual target and year. For ACL short papers use `--paper-type short` on both commands. ACL defaults to long. Use `--paper-type other` for unsupported tracks. Inspect the returned findings even when the exit code is 0. P-Accept flags drafts more than two pages below a verified maximum. Explain that this minimum is local. For ICML 2027, use the official review style and check six to eight main pages. The PDF screen can only compare visible layout features.
 
 If a risk appears, run the normal `evaluate` command without an override to generate the local warning page. It pauses before fetching peers or using a model. Give the author the warning page and explain how to correct the draft or continue if they consider it compliant. Only use `--ignore-desk-warning` when the author explicitly chooses to continue that review. Remove `--strict-desk` first. Keep the same options on resume. Unreadable submissions require repair. Review and manual items alone do not block evaluation.
 
