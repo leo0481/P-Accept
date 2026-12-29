@@ -36,6 +36,19 @@ P-Accept finds ten related accepted papers, removes identifying details, and shu
 
 **Did the matches improve?** In a check using manuscript structure, **13 of 46** theory papers had a likely empirical method among their first ten matches, down from **17**. In a separate test of 300 fresh ICLR 2027 queries, the top ten contained a cited paper in **97** cases, compared with **99** before the contribution adjustment and **78** with the old TF-IDF search. These tests use indirect measures of relevance.
 
+### ICLR 2027 blind test · GPT-6.3 Astra Medium
+
+**Ranking was close to chance on the 52 fresh papers.** The model ranked the accepted paper higher in 50.8% of accepted–rejected pairs, counting ties as half (95% interval 34.5% to 66.5%). Its mean forecast was 42.3%, above the observed 28.8%. A constant forecast based on the calibration sample had lower Brier error (0.206 vs 0.263).
+
+| Test | Accepted / total | AUC ↑ | Brier error ↓ | Reviewer rank correlation ↑ |
+|---|---:|---:|---:|---:|
+| Original v4.1 | 9/23 | 0.762 | 0.196 | 0.565 |
+| v4.3 replay, same papers | 9/23 | 0.754 | 0.196 | 0.563 |
+| v4.3 fresh | 15/52 | 0.508 | 0.263 | 0.141 |
+| v4.3 combined | 24/75 | 0.592 | 0.243 | 0.274 |
+
+The combined row counts the 23 replays and 52 new papers once each. We excluded the 23 calibration papers. Each text-only Save run used Stage 1, one shuffle and ten ICLR 2026 peers selected with the original matcher. [Methods and intervals](docs/iclr-2027-evaluation.md) · [Separate test of the new search](docs/peer-search.md)
+
 ## Local GUI Workbench (New in v4.2)
 
 Prefer clicking options and inspecting your manuscript side-by-side instead of typing CLI flags? **P-Accept v4.2** adds a local-first browser workbench that auto-binds a free loopback port with zero extra dependencies and a built-in Low-Power mode for older laptops.
