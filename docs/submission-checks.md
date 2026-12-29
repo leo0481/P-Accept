@@ -47,6 +47,14 @@ Compile with the [official review package](https://media.icml.cc/Conferences/ICM
 
 An unnumbered AI Disclosure Statement before References satisfies both official descriptions. The AI policy allows either side of References, so a later heading prompts review. The check also flags an absent or apparently empty Impact Statement and asks about payment or waiver, reviewer eligibility, caps, conflicts, dual submissions and registrations. [AI policy](https://icml.cc/Conferences/2027/UseOfGenerativeAIByAuthors) · [ICML 2027 call](https://icml.cc/Conferences/2027/CallForPapers)
 
+#### Citations and bibliography
+
+The [example manuscript](../examples/example_report_ICML2027_Desk_submission.pdf) uses the official 2027 style with ten BibTeX entries on pages 7 and 8. The [one-page screen](../examples/example_report_ICML2027_Desk.pdf) shows the result. This AI-generated demonstration has no editorial decision.
+
+Use the official `icml2027.bst` BibTeX style with natbib. The local `reference_format` check looks at visible PDF text and column positions. Obvious citation placeholders and a clearly numbered bibliography pause evaluation. A missing or numbered heading, unmatched author–year pairs, missing years, apparent ordering problems or inconsistent hanging indents prompt manual review. The report only includes counts and advice.
+
+The [official citations and references example](https://media.icml.cc/Conferences/ICML2027/styles/example_paper.pdf) shows the expected layout. Check names, dates, titles, page ranges and links by hand. The PDF cannot establish which BibTeX style was used, whether a source exists or whether it supports the claim. Complex surnames, same-year references, appendix citations and unusual line breaks can affect matching. Other profiles keep their existing checks.
+
 ### Other editions
 
 - [ICLR 2027](https://iclr.cc/Conferences/2027/AuthorGuidelines) has nine submission pages and a required [AI-use disclosure](https://iclr.cc/Conferences/2027/AIPolicyForAuthors).

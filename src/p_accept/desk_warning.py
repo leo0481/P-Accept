@@ -20,13 +20,13 @@ CONTINUE = (
     "For the CLI, add --ignore-desk-warning to the original command and omit --strict-desk."
 )
 LABELS = {
-    "layout": "Review layout",
+    "layout": "Review layout", "reference_format": "Citations",
     "length": "Main text", "limitations": "Limitations", "impact": "Impact Statement",
     "ai": "AI disclosure", "checklist": "Paper checklist", "file_size": "File size",
     "file": "Document", "extraction": "Text extraction", "policy": "Venue rules",
     "format": "File format", "references": "References", "order": "Section order",
 }
-CORE = {"layout", "length", "limitations", "impact", "ai", "checklist", "file_size"}
+CORE = {"reference_format", "layout", "length", "limitations", "impact", "ai", "checklist", "file_size"}
 
 
 def _card(desk: dict[str, Any]) -> dict[str, Any]:

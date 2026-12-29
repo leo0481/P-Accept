@@ -9,6 +9,8 @@ from typing import Any
 
 import pymupdf
 
+from p_accept.desk_references import check_references
+
 # Review submissions only. A profile must match the year and track before rules apply.
 PROFILES = {
     ("ACL", 2027): (8, [
@@ -128,7 +130,7 @@ TRAILING = {
 }
 
 
-def _icml_page(page, number: int, text: str) -> tuple[str, dict[str, bool]]:
+def _icml_page(page, number: int, text: str, rows) -> tuple[str, dict[str, bool]]:
     """Visible anchors measured in points on the official ICML 2027 review example."""
     rules = [d["rect"].y0 for d in page.get_drawings()
              if abs(d["rect"].x0 - 55.4) <= 5 and abs(d["rect"].width - 486) <= 6
@@ -142,6 +144,8 @@ def _icml_page(page, number: int, text: str) -> tuple[str, dict[str, bool]]:
     for line in lines:
         x, y, end, _ = line["bbox"]
         value = "".join(s["text"] for s in line["spans"]).strip()
+        if x >= 45 and 62 < y < 732 and value and not value.isdigit():
+            rows.append((x, " ".join(value.split())))
         if 105 < y < 240 and re.match(r"Anonymous\s+Authors(?:\b|\d)", value, re.I):
             anonymous = True
         if end < 46 and re.fullmatch(r"\d{3,4}", value):
@@ -205,6 +209,7 @@ def _icml_layout(pages: list[dict[str, bool]], main: int, add):
 
 def _scan_pdf(path: Path, profile: str, add, layout) -> list[str]:
     """Return extracted pages to this process only. Restrict diagnostics to counts and locations."""
+    rows = []
     pages, sizes, margins, hidden, fonts, uris = [], [], [], [], set(), []
     with pymupdf.open(path) as doc:
         if doc.needs_pass or not doc.is_pdf or not doc.page_count:
@@ -216,7 +221,7 @@ def _scan_pdf(path: Path, profile: str, add, layout) -> list[str]:
         for n, page in enumerate(doc, 1):
             text = page.get_text()
             if profile == "ICML":
-                text, cues = _icml_page(page, n, text)
+                text, cues = _icml_page(page, n, text, rows)
                 layout.append(cues)
             pages.append(text)
             uri_list = [a.get("uri", "") or "" for a in page.get_links()]
@@ -233,6 +238,8 @@ def _scan_pdf(path: Path, profile: str, add, layout) -> list[str]:
             if any(span["type"] == 3 or span.get("opacity") == 0 for span in page.get_texttrace()):
                 hidden.append(n)
             fonts.update(f[0] for f in page.get_fonts() if f[2] == "Type3")
+        if profile == "ICML":
+            check_references(rows, HEADING, add)
         if expected:
             size = "A4" if profile == "ACL" else "US Letter"
             add("paper_size", "review" if sizes else "pass",

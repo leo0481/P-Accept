@@ -142,6 +142,7 @@ def icml_geometry(path, count=6, defect=None):
                 p.insert_text((160, 100), "Abstract Reasoning and Retrieval", fontsize=14)
                 p.insert_text((242, 141), "Anonymous Authors" if defect != "named" else "First Author")
                 p.insert_text((142, 178), "Abstract")
+                p.insert_text((75, 190), "We build on earlier work (Smith, 2020).", fontsize=9)
                 if defect != "notice":
                     p.insert_text((55, 695), "Correspondence to: Anonymous Au-\nthor <anon.email@domain.com>.\n"
                                   "Preliminary work. Under review by the International Conference\n"
@@ -151,7 +152,7 @@ def icml_geometry(path, count=6, defect=None):
                 p.draw_line((55, 57.6), (541, 57.6))
             if n == count:
                 p.insert_text((55, 80), "Impact Statement\nSearch errors harm users.\nAI Disclosure Statement\n"
-                              "No generative tools were used.\nReferences\nA previous comparison of search systems.")
+                              "No generative tools were used.\nReferences\nSmith, A. Search systems. Example Press, 2020.")
             else:
                 for x in ([55] if defect == "single" else [55, 307]):
                     lines = 2 if defect == "sparse" else 36
