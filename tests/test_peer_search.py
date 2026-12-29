@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 
 from p_accept import presets
-from p_accept.peer_search import PeerIndex, facets, local_scores
+from p_accept.peer_search import (
+    Contribution, PeerIndex, contribution_type, facets, local_scores,
+)
 
 
 def test_facet_boundaries():
@@ -42,7 +44,9 @@ def test_abstract_index_matches_public_catalog(monkeypatch, year, count):
         assert len(index["ids"]) == count
         assert index["ids"].tolist() == [p["id"] for p in presets.load_preset_papers(preset)]
         assert set(index.files) == {"ids", "terms", "axes", "scale", "values", "dimensions",
-                                    "problem", "method", "evaluation"}
+                                    "problem", "method", "evaluation", "contribution"}
+        assert index["contribution"].shape == (count,)
+        assert set(index["contribution"]) == set(Contribution)
         assert all(" " not in term for term in index["terms"].tolist())
         for name in ("problem", "method", "evaluation"):
             assert index[name].min() >= -1
@@ -131,3 +135,96 @@ def test_random_pool_is_independent_of_preferred_topic_paths(tmp_path, monkeypat
 
     expected = ordered([])
     assert ordered(expected[-2:]) == expected
+
+
+THEORY = "We prove a tight lower bound for quantized regression under noisy gradients."
+METHOD = "We propose a model for quantized regression. Experiments show gains on two datasets."
+
+
+@pytest.mark.parametrize(("title", "text", "expected"), [
+    ("Regression", THEORY, Contribution.THEORY),
+    ("Regression", "Our analysis provides a generalization bound.", Contribution.THEORY),
+    ("A lower bound on sample complexity", "", Contribution.THEORY),
+    ("Regression", METHOD, Contribution.METHOD),
+    ("Regression", THEORY + " " + METHOD, Contribution.HYBRID),
+    ("Regression", "We prove a theorem. Experiments illustrate the bound.", Contribution.THEORY),
+    ("Learning theory", "Earlier work proved a theorem. " + METHOD, Contribution.METHOD),
+    ("A survey", "We survey theory and compare methods on three benchmarks.", Contribution.UNKNOWN),
+    ("", "", Contribution.UNKNOWN),
+])
+def test_infer_main_contribution_from_claims(title, text, expected):
+    assert contribution_type(title, text) is expected
+
+
+@pytest.mark.parametrize(("query", "expected"), [
+    (THEORY, [1, .5, 1, 1]),
+    (METHOD, [.5, 1, 1, 1]),
+    (METHOD + " " + THEORY, [1, 1, 1, 1]),
+    ("Quantized regression.", [1, 1, 1, 1]),
+])
+def test_local_matching_preserves_uncertain_and_hybrid_peers(query, expected):
+    texts = [THEORY, METHOD, THEORY + " " + METHOD, "Quantized regression with noisy gradients."]
+    index = PeerIndex([(None, "", "", "", text) for text in texts])
+    original = index.topic_scores("", query)
+    assert np.all(original > 0)
+    np.testing.assert_allclose(local_scores("", query, [("", text) for text in texts]), original * expected)
+    # A compatible but unrelated paper cannot gain a match from its label alone.
+    assert index.score("", "We prove impossibility for routing.")[-1] == 0
+
+
+def test_catalog_adjustment_reaches_top_k_and_keeps_eligible_fallback(tmp_path, monkeypatch):
+    papers = [{"id": i, "title": "Regression", "tier": "oral"} for i in ("method", "theory", "both")]
+    path = tmp_path / "demo.search.npz"
+    metadata = dict(ids=[p["id"] for p in papers], terms=["regression"], dimensions=1,
+                    axes=np.zeros((1, 1), dtype=int), values=np.ones((1, 1)), scale=np.ones(1),
+                    problem=[[0]] * 3, method=[[-1]] * 3, evaluation=[[-1]] * 3)
+    np.savez_compressed(path, **metadata, contribution=np.array([2, 1, 3], dtype=np.uint8))
+    monkeypatch.setattr(presets, "resolve_preset", lambda *a, **kw: {"key": "demo"})
+    monkeypatch.setattr(presets, "load_preset_papers", lambda preset: papers)
+    monkeypatch.setattr(presets, "_presets_dir", lambda: tmp_path)
+    def matches(query, k):
+        return presets.search_preset_peers(query, "ICLR", top_k=k, allowed_tiers=frozenset({"oral"}))[1]
+    assert [p["id"] for p in matches(THEORY, 2)] == ["theory", "both"]
+    assert [p["id"] for p in matches(METHOD, 2)] == ["method", "both"]
+    assert [p["id"] for p in matches(THEORY, 3)] == ["theory", "both", "method"]
+    assert matches(THEORY, 1)[0]["similarity"] > matches(THEORY, 3)[2]["similarity"]
+    np.savez_compressed(path, **metadata, contribution=np.array([9, 1, 1], dtype=np.uint8))
+    with pytest.raises(ValueError, match="Invalid contribution codes"):
+        PeerIndex([(p["id"], p["title"], "", "", "") for p in papers], path)
+
+
+def test_stage2_preserves_theory_preference_after_download(monkeypatch):
+    from types import SimpleNamespace
+    from p_accept import oral
+    from p_accept.blind import RawPaper
+    repeated = "Quantized regression under noisy gradients. " * 6
+    candidate = RawPaper("q", "Regression", "", abstract=THEORY + repeated)
+    peers = [RawPaper("m", "Regression", "", abstract=METHOD + repeated),
+             RawPaper("t", "Regression", "", abstract="We establish lower bounds. " + repeated)]
+    monkeypatch.setattr(oral, "audit_reference_pool", lambda _, refs, **kw:
+                        SimpleNamespace(valid_refs=refs, low_relevance=False))
+    result = oral.closest_pool(candidate, peers, k=1)
+    assert result.valid_refs == [peers[1]]
+
+
+def test_abstracts_and_body_proxy_are_independent():
+    from experiments.evaluate_contribution_search import body_type
+
+    formal = "INTRODUCTION\nTheorem 1. A.\nLemma 2. B.\nREFERENCES\n"
+    empirical = "INTRODUCTION\nMETHOD\nModel.\nEXPERIMENTS\nTable 1: X.\nTable 2: Y.\n"
+    assert body_type(METHOD + "\n" + formal) == "theory"
+    assert body_type(THEORY + "\n" + empirical) == "method"
+    assert body_type(empirical + "\nTheorem 1. A.\nLemma 2. B.") == "other"
+    assert body_type(THEORY) == "other"
+
+
+def test_strict_body_proxy_excludes_run_in_experiments():
+    from experiments.evaluate_contribution_search import body_type
+
+    formal = "INTRODUCTION\nTheorem 1. A.\nLemma 2. B.\nLemma 3. C.\nProof. Details."
+    assert body_type(formal, strict=True) == "theory"
+    mixed = formal + "\nExperiments. We tested this.\nTable 1: Accuracy."
+    assert body_type(mixed) == "theory"
+    assert body_type(mixed, strict=True) == "other"
+    method = "Introduction\nOur method\nExperiments\nTable 1: A.\nTable 2: B.\nTable 3: C."
+    assert body_type(method, strict=True) == "method"

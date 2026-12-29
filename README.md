@@ -31,10 +31,10 @@ P-Accept finds ten related accepted papers, removes identifying details, and shu
 ## What's new in v4.3?
 
 - **Check the submission first.** A likely formatting or policy issue pauses evaluation before any model calls. Review the [one-page warning](examples/example_report_ACL2027_Desk_warning.pdf), fix the draft or continue. A pass proceeds automatically.
-- **Find closer comparisons.** ICLR 2026 and 2027 search now matches the research problem, method and evaluation setting using abstract features alongside exact terms. [See the search tests](docs/peer-search.md).
+- **Find closer comparisons.** ICLR 2026 and 2027 search uses abstract features and exact terms to compare the problem, method and evaluation setting. It lowers the rank of clear theory–method mismatches. Hybrid papers stay eligible. [See the search tests](docs/peer-search.md).
 - **Spend fewer tokens on verification.** Stage C keeps the challenge and evidence check (C1/C2) and removes the six pairwise verdicts (C3). The six-axis chart still includes veto resistance. Clarity scoring stays unchanged.
 
-On 300 separate ICLR 2027 queries, the new search found a paper cited by the author in the first 40 results **55%** of the time, up from **43%**. In the first ten, the change from **24% to 29%** was less certain.
+**Did the matches improve?** In a check using manuscript structure, **13 of 46** theory papers had a likely empirical method among their first ten matches, down from **17**. In a separate test of 300 fresh ICLR 2027 queries, the top ten contained a cited paper in **97** cases, compared with **99** before the contribution adjustment and **78** with the old TF-IDF search. These tests use indirect measures of relevance.
 
 ## Local GUI Workbench (New in v4.2)
 

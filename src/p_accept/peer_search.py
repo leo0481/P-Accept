@@ -7,6 +7,7 @@ The lexical scorer works on other catalogs and local PDFs without an index.
 from __future__ import annotations
 
 from collections import Counter
+from enum import IntEnum
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -25,6 +26,64 @@ _EVALUATION = re.compile(
     r"\b(?:benchmarks?|experiments?|datasets?|evaluat\w+|empirical\w*|outperform\w*|"
     r"accuracy|ablation\w*|results? (?:show|demonstrate)|compared (?:to|with))\b", re.I)
 _STOP = ENGLISH_STOP_WORDS | {"paper", "propose", "proposed", "introduce", "demonstrate", "show"}
+
+
+class Contribution(IntEnum):
+    """Stable byte codes in the offline search index. Never passed to reviewers."""
+
+    UNKNOWN = 0
+    THEORY = 1
+    METHOD = 2
+    HYBRID = 3
+
+
+# Require a claim about this work. Background citations, "learning theory" as a
+# subject, and mentions of experiments alone do not identify a contribution.
+_PROOF = re.compile(
+    r"\b(?:we (?:also |further |first |formally |rigorously )?(?:prove|disprove|theoretically (?:show|establish))"
+    r"|(?:we |this (?:work|paper) |our (?:analysis|results?) )"
+    r"(?:(?:also|further|then) )?(?:deriv\w*|establish\w*|provid\w*|characteriz\w*|obtain\w*|show\w*|giv\w*|present\w*|propos\w*)"
+    r"[^.!?]{0,155}\b(?:bounds?|theorems?|proofs?|impossibility|sample complexity|"
+    r"convergence rates?|minimax rates?|(?:theoretical|uniform|formal|convergence|performance) guarantees?|"
+    r"(?:necessary|sufficient|sample.size) conditions?|(?:exact|closed.form) (?:expressions?|formulas?)|"
+    r"(?:rigorous|theoretical|finite.sample|non.asymptotic) (?:analysis|characterization))"
+    r"|our (?:new |matching |tight )*(?:lower|upper) bounds?"
+    r"|(?:our|the proposed) (?:method|algorithm) (?:provably|is guaranteed to)"
+    r"|(?:and|also) prove (?:that|a|an|its|their|our))\b", re.I)
+_FORMAL_TITLE = re.compile(
+    r"\b(?:(?:tight|upper|lower|regret|generalization|convergence|error|risk) bounds?"
+    r"|minimax (?:optimality|rates?)|impossibility|sample complexity|provably|theorems?"
+    r"|theoretical (?:analysis|guarantees)|convergence (?:of|rates?))\b", re.I)
+_INVENTION = re.compile(
+    r"\b(?:we (?:also |further |then |first )?(?:introduce|propose|present|develop|design|construct)"
+    r"|this (?:paper|work) (?:introduces|proposes|presents|develops))\b"
+    r"[^.!?]{0,135}\b(?:algorithms?|architectures?|methods?|approach|optimizer|strategy|"
+    r"models?|framework|pipelines?|techniques?|training scheme|loss function|networks?|mechanism)\b", re.I)
+_IMPLEMENTATION = re.compile(
+    r"\b(?:our (?:method|model|algorithm|approach|framework|architecture)|"
+    r"(?:we |this paper )(?:introduce|propose|present|develop|design)\b[^.!?]{0,60})"
+    r"[^.!?]{0,100}\b(?:achiev\w+|outperform\w*|surpass\w*|improv\w+|reduc\w+)\b", re.I)
+_TESTED = re.compile(
+    r"\b(?:experiments?|benchmarks?|datasets?|ablations?|empirically|outperform\w*|"
+    r"state.of.the.art|accuracy|we evaluate|empirical results)\b", re.I)
+
+
+def contribution_type(title: str, abstract: str) -> Contribution:
+    """Identify strong signals only. A paper can contribute both a method and a proof."""
+    text = " ".join(abstract[:3000].split())
+    formal = _PROOF.search(text) or _FORMAL_TITLE.search(title)
+    method = (_INVENTION.search(text) or _IMPLEMENTATION.search(text)) and _TESTED.search(text)
+    if formal:
+        return Contribution.HYBRID if method else Contribution.THEORY
+    return Contribution.METHOD if method else Contribution.UNKNOWN
+
+
+def contribution_weights(query: Contribution, peers: np.ndarray) -> np.ndarray:
+    """Discount conflicting evidence without creating relevance or dropping scarce peers."""
+    if query not in (Contribution.THEORY, Contribution.METHOD):
+        return np.ones(len(peers), dtype=np.float32)
+    opposite = Contribution.METHOD if query == Contribution.THEORY else Contribution.THEORY
+    return np.where(peers == opposite, 0.5, 1.0).astype(np.float32)
 
 
 def terms(text: str) -> list[str]:
@@ -100,11 +159,18 @@ class PeerIndex:
 
     def __init__(self, records, index_path: Path | None = None):
         self.vectors = None
+        self.contributions = None
         extra = [[] for _ in records]
         if index_path is not None:
             with np.load(index_path, allow_pickle=False) as index:
                 if index["ids"].tolist() != [row[0] for row in records]:
                     raise ValueError("Peer index does not match the preset. Rebuild the search index.")
+                if "contribution" in index:
+                    kinds = index["contribution"]
+                    if (kinds.shape != (len(records),) or kinds.dtype != np.uint8
+                            or np.any(kinds > Contribution.HYBRID)):
+                        raise ValueError("Invalid contribution codes in the peer index.")
+                    self.contributions = kinds
                 words = index["terms"].tolist()
                 self.vocab = {term: i for i, term in enumerate(words)}
                 self.basis = np.zeros((len(words), int(index["dimensions"])), dtype=np.float32)
@@ -117,11 +183,17 @@ class PeerIndex:
                         body.extend(bag)
                     vectors.append(_project([Counter(bag) for bag in bags], self.vocab, self.basis))
                 self.vectors = vectors
+        if self.contributions is None:
+            self.contributions = np.array([contribution_type(t, a) for _, t, _, _, a in records], dtype=np.uint8)
         rows = [_features(title, keywords, area, body or terms(abstract))
                 for (_, title, keywords, area, abstract), body in zip(records, extra)]
         self.words, self.matrix = _bm25(rows)
 
     def score(self, title: str, abstract: str) -> np.ndarray:
+        scores = self.topic_scores(title, abstract)
+        return scores * contribution_weights(contribution_type(title, abstract), self.contributions)
+
+    def topic_scores(self, title: str, abstract: str) -> np.ndarray:
         query = Counter(_phrases(title) * 3 + _phrases(abstract[:3000]))
         weights = _counts([query], self.words)
         weights.data = np.log1p(weights.data)

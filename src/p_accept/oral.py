@@ -1,11 +1,10 @@
 """Stage 2 top-tier (Best Paper / Award + Oral / Spotlight) blind cohort benchmarking.
 
 Triggered only after Stage 1 yields an Accept or Strong Accept verdict (post-veto).
-Reuses the exact Stage-1 blind cohort methodology (Stage A parallel forensic dossiers,
-Stage B KV-cached 6-aspect Plackett-Luce ranking across M permutations, and Stage C
-stratified #2/#5/#8 bidirectional A/B+B/A duels) against K=10 disjoint top-tier peers:
-a stratified basket reserving up to 3 official Best/Outstanding/Award papers plus
-7 same-field Oral (or Spotlight fallback) peers.
+Uses a disjoint pool of top-tier peers for the blind six-aspect ranking.
+The default basket reserves up to three places for official award winners
+and fills the remaining places with same-field oral or spotlight peers.
+A provisional catalog has its own eligibility rules.
 
 Stage 2 assesses standing *within* accepted papers without recalibrating or altering
 Stage 1's headline P(Accept) (Oracle Consensus Merit) or Positioning Verdict.
@@ -20,9 +19,11 @@ import re
 from typing import Any
 import unicodedata
 
+import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 from p_accept.blind import RawPaper, _strip_preamble_keep_from_abstract, blind_pdf_file
+from p_accept.peer_search import contribution_type, contribution_weights
 from p_accept.presets import (
     PROVISIONAL_TOP,
     download_preset_peers,
@@ -312,6 +313,8 @@ def closest_pool(
             re.search(rf"\b{term}\b", corpus[i + 1]) for term in terms
         ):
             scores[i] += 0.08
+    kinds = [contribution_type(p.title, text) for p, text in zip([candidate, *pool.valid_refs], corpus)]
+    scores *= contribution_weights(kinds[0], np.array(kinds[1:]))
     ranked = sorted(range(len(scores)), key=lambda i: -scores[i])
 
     def _check(indices: list[int]) -> PoolAuditResult:

@@ -100,6 +100,8 @@ using a local ICLR folder with either target, pass `--refs-dir PATH --ref-venue 
 Both stages use the chosen pool. ICLR 2027 peers use the same-year adjustment.
 ICLR 2027 as a target still defaults to ICLR 2026 peers.
 
+Peer search gives lower priority to a clear mismatch between a proof and an empirical method. Hybrid and uncertain cases keep their topic score. This is a retrieval preference only. Keep these inferred types outside the blind review and never promise an exclusively same-type pool.
+
 The December 2026 ICLR 2027 catalog has 10,876 confirmed accepts.
 For this reference year, Stage 2 uses only the 39 `provisional_top` papers
 with unanimous 4/4 ratings as temporary Best Paper / Oral proxies. Their

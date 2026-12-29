@@ -7,12 +7,14 @@ before the final command. For same-year testing, use another DIR, --ref-year 202
 in all commands and --size 100 during the freeze. For the disjoint replication,
 use another DIR with --ref-year 2027 and add these flags during the freeze:
     --size 300 --seed 43028 --exclude DIR26/queries.json --exclude DIR27/queries.json
-Optional BM25 controls use --ablation metadata or --ablation terms in the updated
+For the pre-contribution hybrid use --ablation hybrid. Optional BM25 controls
+use --ablation metadata or --ablation terms in the updated
 checkout. Give each control a distinct --run name and --compare baseline.
 
     python experiments/evaluate_peer_search.py --pool POOL --out DIR --freeze
     python experiments/evaluate_peer_search.py --pool POOL --out DIR --run baseline
-    python experiments/evaluate_peer_search.py --pool POOL --out DIR --run hybrid --compare baseline
+    python experiments/evaluate_peer_search.py --pool POOL --out DIR --run hybrid --ablation hybrid --compare baseline
+    python experiments/evaluate_peer_search.py --pool POOL --out DIR --run contribution --compare hybrid
 
 POOL contains papers_2027.jsonl and text_2027.jsonl from the archived manuscripts.
 Only IDs, hashes, and labels are saved. Search receives the title and abstract only.
@@ -134,7 +136,7 @@ def ablation(mode):
 
     peer_search._catalog_index.cache_clear()
     try:
-        with patch.object(peer_search, "PeerIndex", build):
+        with patch.object(peer_search, "PeerIndex", build), patch.object(original, "score", original.topic_scores):
             yield
     finally:
         peer_search._catalog_index.cache_clear()
@@ -177,7 +179,7 @@ def main():
     action.add_argument("--freeze", action="store_true")
     action.add_argument("--run")
     parser.add_argument("--compare")
-    parser.add_argument("--ablation", choices=("metadata", "terms"))
+    parser.add_argument("--ablation", choices=("metadata", "terms", "hybrid"))
     args = parser.parse_args()
     if args.size < 1 or (args.compare and not args.run):
         parser.error("Use positive sample sizes and --compare only with --run")

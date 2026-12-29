@@ -12,7 +12,7 @@ from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from threadpoolctl import threadpool_limits
 
-from p_accept.peer_search import facets, terms
+from p_accept.peer_search import contribution_type, facets, terms
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,8 +64,10 @@ def build(raw, year, directory):
     parts = [facets(a) for a in text]
     problems, methods, evidence = zip(*parts)
     problems = [p["title"] + " " + s for p, s in zip(papers, problems)]
+    kinds = [contribution_type(p["title"], a) for p, a in zip(papers, text)]
     destination = directory / f"{key}.search.npz"
     np.savez_compressed(destination, ids=[p["id"] for p in papers],
+                        contribution=np.asarray(kinds, dtype=np.uint8),
                         terms=tf.get_feature_names_out().astype(str), dimensions=dimensions,
                         axes=axes.astype(np.uint8), scale=scale,
                         values=np.rint(values / scale[:, None]).astype(np.int8),
