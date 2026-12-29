@@ -28,6 +28,7 @@ from p_accept.calibration import (
     classify_positioning,
     oracle_merit_probability,
 )
+from p_accept.presets import defaults_to_iclr_2027
 from p_accept.protocol import format_peer_provenance
 from p_accept.ranking import DIMENSIONS, DIMENSIONS_V2
 from p_accept.report import oral_summary, order_margins, veto_cap_note
@@ -1036,10 +1037,14 @@ def _render_mini_margin_svg(margin: float, outcome: str, *, scale: float = 3.0) 
 
 
 def _comparison_note(payload: dict[str, Any], zh: bool) -> str:
+    notes = []
+    if (defaults_to_iclr_2027(payload.get("venue") or "", payload.get("year"))
+            and (payload.get("ref_venue"), payload.get("ref_year")) == ("ICLR", 2027)):
+        notes.append("参照论文集为 ICLR 2027（推荐）。" if zh else "Reference pool · ICLR 2027 (recommended).")
     if payload.get("provisional_top"):
-        return ("ICLR 2027 全满分论文仅作暂定参照，正式奖项和口头报告名单待公布。" if zh else
-                "ICLR 2027 · Unanimous 4/4 reviews serve as provisional Best Paper / Oral proxies only.")
-    return ""
+        notes.append("ICLR 2027 全满分论文仅作暂定参照，正式奖项和口头报告名单待公布。" if zh else
+                     "ICLR 2027 · Unanimous 4/4 reviews serve as provisional Best Paper / Oral proxies only.")
+    return " ".join(notes)
 
 
 def build_report_html(payload: dict[str, Any], *, lang: str = "en") -> str:
@@ -2284,7 +2289,7 @@ def _render_via_matplotlib(payload: dict[str, Any], out_pdf: Path, *, lang: str 
         ax.text(7.82, 0.90, "01", fontsize=8.5, color=INK["light"], ha="right")
         note = _comparison_note(payload, lang == "zh")
         if note:
-            ax.text(0.68, 0.61, note, fontproperties=font_foot, fontsize=8, color=INK["muted"])
+            ax.text(0.68, 0.61, note, fontproperties=font_foot, fontsize=8, color=INK["muted"], wrap=True)
         pdf.savefig(fig, facecolor=INK["paper"])
         plt.close(fig)
 

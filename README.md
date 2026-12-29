@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1><img src="figures/p_accept_icon.svg" width="40" height="40" alt="P-Accept" align="absmiddle">&nbsp; P-Accept v4.2</h1>
+<h1><img src="figures/p_accept_icon.svg" width="40" height="40" alt="P-Accept" align="absmiddle">&nbsp; P-Accept v4.3</h1>
 
 ### Know where your paper stands — *before* you wait months for reviews.
 
@@ -12,7 +12,7 @@
 
 [English](README.md) · [简体中文](README_CN.md) · [Quick start](#quick-start) · [Local GUI](#local-gui-workbench-new-in-v42) · [Example report](examples/example_report_ICLR2025_Oral.pdf) · [Results](RESULTS.md)
 
-[![Version](https://img.shields.io/badge/version-v4.2-0f172a.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v4.3-0f172a.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1d4ed8.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0d9488.svg)](LICENSE)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-Codex%20%C2%B7%20Claude%20%C2%B7%20Gemini%20%C2%B7%20Cursor-15803d.svg)](#quick-start)
@@ -26,7 +26,15 @@
 
 **An AI reviewer gives your paper 7/10. How would it score the papers that got in?**
 
-By default, P-Accept finds ten related papers accepted at your target conference the year before, removes identifying details, and shuffles your draft in with them.
+P-Accept finds ten related accepted papers, removes identifying details, and shuffles your draft in with them. Most targets use the previous edition. **ICML 2027 and ACL 2027 default to ICLR 2027** for a more recent comparison.
+
+## What's new in v4.3?
+
+- **Check the submission first.** A likely formatting or policy issue pauses evaluation before any model calls. Review the [one-page warning](examples/example_report_ACL2027_Desk_warning.pdf), fix the draft or continue. A pass proceeds automatically.
+- **Find closer comparisons.** ICLR 2026 and 2027 search now matches the research problem, method and evaluation setting using abstract features alongside exact terms. [See the search tests](docs/peer-search.md).
+- **Spend fewer tokens on verification.** Stage C keeps the challenge and evidence check (C1/C2) and removes the six pairwise verdicts (C3). The six-axis chart still includes veto resistance. Clarity scoring stays unchanged.
+
+On 300 separate ICLR 2027 queries, the new search found a paper cited by the author in the first 40 results **55%** of the time, up from **43%**. In the first ten, the change from **24% to 29%** was less certain.
 
 ## Local GUI Workbench (New in v4.2)
 
@@ -161,15 +169,17 @@ Ask your agent to use **Min** for a first look or add `--token-mode standard` fo
 
 For **clarity**, P-Accept compares its summaries of the anonymous papers. It looks at how precisely each paper states its claims, assumptions and methods. We don’t yet know how closely this rank matches readers’ judgments of the writing.
 
-### Choosing a reference pool for ICML 2027
+### Choosing a reference pool for ICML 2027 or ACL 2027
 
-An ICML 2027 review uses **ICML 2026** peers by default. To compare with newer papers, select **ICLR 2027** in the GUI or wizard, or pass `--ref-venue ICLR` to `evaluate` or `search-peers`.
+Both use **ICLR 2027** by default. For a same-venue comparison, choose **ICML 2026** or **ACL 2025** in the GUI or wizard. In the CLI, use the matching `--ref-venue` option with either `search-peers` or `evaluate`.
 
 ```bash
-p-accept evaluate --candidate ./draft.pdf --venue ICML --year 2027 --ref-venue ICLR --out ./review.pdf
+p-accept search-peers --candidate ./draft.pdf --venue ICML --year 2027
+p-accept evaluate --candidate ./draft.pdf --venue ICML --year 2027 --ref-venue ICML --out ./review.pdf
+p-accept evaluate --candidate ./draft.pdf --venue ACL --year 2027 --ref-venue ACL --out ./review.pdf
 ```
 
-Each run uses one pool and produces one report. You can also choose any bundled preset catalog as an alternate reference pool in the GUI workbench (**Other Preset Pool**) or via `--ref-venue <VENUE> --ref-year <YEAR>`. The target prior, reviewer noise and page limit always stay with `--venue` / `--year`. ICLR 2027 peers use the same-year recency adjustment for 2027 targets. To supply local papers, use `--refs-dir PATH` with top references in `PATH/oral/`. Cross-venue preset runs match files to the accepted catalog by title or provenance. Ordinary ICLR 2027 evaluations still default to ICLR 2026 peers.
+Each run uses one pool and produces one report. You can also choose any bundled preset catalog as an alternate reference pool in the GUI workbench (**Other Preset Pool**) or via `--ref-venue <VENUE> --ref-year <YEAR>`. The target prior, reviewer noise and page limit always stay with `--venue` / `--year`. ICLR 2027 peers use the same-year recency adjustment for 2027 targets. To supply local papers, use `--refs-dir PATH` with top references in `PATH/oral/`. For a local ICLR 2027 folder, add `--ref-venue ICLR --ref-year 2027`. Cross-venue preset runs match files to the accepted catalog by title or provenance. Ordinary ICLR 2027 evaluations still default to ICLR 2026 peers.
 
 The [ICLR 2027 catalog](DATA_SOURCES.md#iclr-2027) includes 10,876 accepted papers. For Stage 2, the 39 with unanimous 4/4 reviews serve as **provisional Best Paper / Oral references** pending official designations. Preview these locally with `p-accept search-peers --candidate ./draft.pdf --venue ICLR --ref-year 2027 --oral-only`.
 

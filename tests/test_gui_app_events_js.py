@@ -37,7 +37,8 @@ def _prepare_testable_app_module(tmp_path: Path) -> Path:
     lines = [ln for ln in lines if ln.strip() not in _BOOT_LINES]
     lines.append(
         "export { state, formatJobError, computeStagesProgressPct, "
-        "applyJobSnapshot, handleJobEvent, renderLive, confirmDeskWarning, handleStartClick };"
+        "applyJobSnapshot, handleJobEvent, renderLive, confirmDeskWarning, handleStartClick, "
+        "buildVenueSection, buildEvalRequest, buildCliPreviewString, selectReferencePool, runPeerPreview };"
     )
     lines.append("""
 export function mockEvaluationFlow(check, launch) {
@@ -95,7 +96,7 @@ class MockNode {{
   replaceChildren(...list) {{ this.children = list.flat(); }}
   setAttribute(k, v) {{ this.attributes[k] = String(v); if (k === "id") nodes.set(String(v), this); }}
   getAttribute(k) {{ return this.attributes[k] ?? null; }}
-  addEventListener() {{}}
+  addEventListener(type, action) {{ this["on" + type] = action; }}
   querySelector(sel) {{
     if (sel.startsWith("#")) return nodes.get(sel.slice(1)) || new MockNode("div", sel.slice(1));
     return null;
@@ -346,6 +347,63 @@ return { afterStage, afterCache, immediate, afterReject, structuredMsg };
     assert res["structuredMsg"] == "Override required"
 
 
+@pytest.mark.parametrize(("venue", "prior"), [("ICML", 2026), ("ACL", 2025)])
+def test_2027_gui_reference_pool(tmp_path: Path, venue: str, prior: int) -> None:
+    result = _run_node_harness(tmp_path, """
+state.form.venue = "TARGET";
+state.form.year = "2027";
+state.viewerTab = "peers";
+state.candidate = {id: "draft", name: "draft.pdf"};
+const previews = [];
+api.searchPeers = async req => { previews.push([req.ref_venue, req.ref_year, req.refs_id]); return {matches: []}; };
+state.presetsData.presets = [
+  { venue: "ICML", year: 2026, key: "icml_2026" },
+  { venue: "ACL", year: 2024, key: "acl_2024" },
+  { venue: "ACL", year: 2025, key: "acl_2025" },
+  { venue: "ICLR", year: 2027, key: "iclr_2027" },
+];
+const read = () => {
+  const {venue, year, ref_venue, ref_year, refs_id} = mod.buildEvalRequest();
+  return [venue, year, ref_venue, ref_year, refs_id];
+};
+mod.buildVenueSection();
+const quick = getEl("sel-ref-venue");
+const initial = read();
+await mod.runPeerPreview();
+const cli = mod.buildCliPreviewString();
+const selected = quick.children.filter(opt => opt.selected).map(opt => opt.value);
+const alternate = quick.children.find(opt => !opt.selected);
+quick.onchange({target: alternate});
+const changed = read();
+await mod.runPeerPreview();
+quick.onchange({target: {value: "iclr_2027"}});
+const restored = read();
+mod.selectReferencePool("other_preset", "acl_2024");
+const custom = read();
+mod.selectReferencePool("local");
+state.uploadedRefPool = {refs_id: "local-pool"};
+const local = read();
+const localCli = mod.buildCliPreviewString();
+await mod.runPeerPreview();
+mod.selectReferencePool("preset");
+state.form.year = "2026";
+const older = read();
+state.form.year = "2027";
+state.form.venue = "ICLR";
+return {initial, cli, selected, changed, restored, custom, local, localCli, older, iclr: read(), previews};
+""".replace("TARGET", venue))
+    assert result["initial"] == result["restored"] == [venue, 2027, "ICLR", 2027, None]
+    assert f"--venue {venue} --year 2027 --ref-venue ICLR --ref-year 2027" in result["cli"]
+    assert result["selected"] == ["iclr_2027"]
+    assert result["previews"] == [["ICLR", 2027, None], [venue, prior, None], [None, None, "local-pool"]]
+    assert result["changed"] == [venue, 2027, venue, prior, None]
+    assert result["custom"] == [venue, 2027, "ACL", 2024, None]
+    assert result["local"] == [venue, 2027, None, None, "local-pool"]
+    assert "--refs-dir" in result["localCli"] and "--ref-venue" not in result["localCli"]
+    assert result["older"] == [venue, 2026, None, None, None]
+    assert result["iclr"] == ["ICLR", 2027, None, None, None]
+
+
 def test_desk_warning_only_continues_on_explicit_choice(tmp_path: Path) -> None:
     result = _run_node_harness(tmp_path, """
 document.body = new MockNode("body");
@@ -366,7 +424,6 @@ MockNode.prototype.showModal = function() {
   this.returnValue = choices.shift();
   this.onclose();
 };
-MockNode.prototype.addEventListener = function(type, action) { this["on" + type] = action; };
 MockNode.prototype.remove = function() { document.body.removeChild(this); };
 const desk_check = { venue: "ICML", year: 2027, paper_type: "main",
   checks: [
@@ -405,7 +462,6 @@ MockNode.prototype.showModal = function() {
   this.returnValue = choices.shift();
   this.onclose();
 };
-MockNode.prototype.addEventListener = function(type, action) { this["on" + type] = action; };
 MockNode.prototype.remove = function() { document.body.removeChild(this); };
 const pass = {page_check: {desk_check: {counts: {pass: 10}}}};
 const warning = {page_check: {desk_check: {venue: "ACL", year: 2027, paper_type: "long",

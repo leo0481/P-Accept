@@ -22,12 +22,12 @@ import yaml
 
 from p_accept.blind import (
     RawPaper,
-    _strip_preamble_keep_from_abstract,
     blind_paper,
     blind_pdf_file,
     compute_equalized_cohort_budget,
     create_sealed_pool,
     render_blind_page_montages,
+    retrieval_text,
 )
 from p_accept.calibration import (
     DEFAULT_FORWARD_YEAR_RECENCY_OFFSET,
@@ -84,8 +84,12 @@ from p_accept.oral import (
     recency_adjusted_score,
     search_oral_peers,
 )
+from p_accept.peer_search import local_scores
 from p_accept.presets import (
+    ICLR_2027_ALTERNATIVES,
     PROVISIONAL_TOP,
+    cached_reference_pool,
+    defaults_to_iclr_2027,
     download_preset_peers,
     list_presets,
     load_preset_papers,
@@ -306,10 +310,17 @@ def cmd_presets(args: argparse.Namespace) -> int:
 def _resolve_reference_args(args: argparse.Namespace) -> argparse.Namespace:
     """Only peer selection uses the reference venue. All scoring targets the submission venue."""
     args = copy.copy(args)
-    args.ref_venue, args.ref_year = reference_pool_choice(
-        getattr(args, "venue", ""), getattr(args, "year", None),
-        getattr(args, "ref_venue", None), getattr(args, "ref_year", None),
-    )
+    # Keep an unlabeled local folder on the target venue. Recover a downloaded
+    # catalog's actual year for the receipt, recency adjustment and Stage 2.
+    if getattr(args, "refs_dir", None) and not getattr(args, "ref_venue", None):
+        ref_year = getattr(args, "ref_year", None)
+        cached = cached_reference_pool(Path(args.refs_dir)) if ref_year is None else None
+        args.ref_venue, args.ref_year = cached or (args.venue, ref_year)
+    else:
+        args.ref_venue, args.ref_year = reference_pool_choice(
+            getattr(args, "venue", ""), getattr(args, "year", None),
+            getattr(args, "ref_venue", None), getattr(args, "ref_year", None),
+        )
     args.comparison_preset = None
     if normalize_venue_name(args.ref_venue) != normalize_venue_name(getattr(args, "venue", "")):
         preset = resolve_preset(args.ref_venue, ref_year=args.ref_year)
@@ -317,9 +328,6 @@ def _resolve_reference_args(args: argparse.Namespace) -> argparse.Namespace:
             label = f"{args.ref_venue} {args.ref_year}" if args.ref_year is not None else args.ref_venue
             raise ValueError(f"Cross-venue reference pool requires the exact bundled preset for {label}.")
         args.comparison_preset = preset
-    elif normalize_venue_name(args.ref_venue) == "ICML" and getattr(args, "year", None) == 2027:
-        print("ICML 2027 defaults to ICML 2026 peers. Use --ref-venue ICLR to select ICLR 2027 instead.",
-              file=sys.stderr)
     return args
 
 
@@ -332,12 +340,7 @@ def cmd_search_peers(args: argparse.Namespace) -> int:
     path = Path(args.candidate)
     candidate = _load_candidate(path)
     title = candidate.title
-    query_text = candidate.abstract or candidate.raw_text
-    if path.suffix.lower() == ".pdf" and not candidate.abstract:
-        abstract, _, _ = _strip_preamble_keep_from_abstract(candidate.raw_text, title=title)
-        query_text = abstract or candidate.raw_text
-    elif path.suffix.lower() in {".txt", ".md"}:
-        title = _first_line_title(candidate.raw_text)
+    query_text = retrieval_text(candidate)
     if getattr(args, "oral_only", False):
         preset, matches, _ = search_oral_peers(
             candidate,
@@ -1100,11 +1103,13 @@ def _load_stage1_pool(
     seed: int,
     auto_fetched: bool,
     comparison_preset: dict | None = None,
+    preferred_paths: frozenset[Path] = frozenset(),
 ) -> PoolAuditResult:
     """Use spare papers for selection only, then audit the exact Stage 1 cohort."""
     provenance = read_peer_provenance(refs_dir)
     min_pages = min_pages_for_venue(venue) if auto_fetched else MIN_PEER_PAGES
-    query = f"{candidate.title}\n{candidate.abstract or candidate.raw_text[:2500]}".strip()
+    abstract = retrieval_text(candidate) if ref_selection == "topic_matched" else ""
+    query = f"{candidate.title}\n{abstract[:3000]}".strip()
 
     def audit(peers: list[RawPaper]) -> PoolAuditResult:
         return audit_reference_pool(
@@ -1117,7 +1122,7 @@ def _load_stage1_pool(
     candidates = iter_local_pdfs(
         refs_dir, venue=venue, initial_limit=batch_size, strategy=ref_selection, seed=seed,
         candidate_text=query if ref_selection == "topic_matched" else "",
-        prefer_verified=auto_fetched, provenance=provenance,
+        prefer_verified=auto_fetched, provenance=provenance, preferred_paths=preferred_paths,
     )
     if comparison_preset:
         candidates = _catalog_peers(candidates, comparison_preset, provenance)
@@ -1134,11 +1139,16 @@ def _load_stage1_pool(
 
     eligible = list(zip(pool.valid_refs, pool.peer_audits))
     if ref_selection == "topic_matched":
-        eligible.sort(key=lambda pair: (
-            peer_source_priority(pair[1].provenance) if auto_fetched else 0,
-            -pair[1].topic_similarity,
-            pair[1].sha256_short,
+        scores = local_scores(candidate.title, abstract, [(r.title, retrieval_text(r)) for r in pool.valid_refs])
+        # Keep matches retrieved for this paper ahead of leftovers from previous searches.
+        # The independent relevance and near-duplicate audit still runs on the final K.
+        order = sorted(range(len(eligible)), key=lambda i: (
+            peer_source_priority(eligible[i][1].provenance) if auto_fetched else 0,
+            Path(eligible[i][1].source_path) not in preferred_paths,
+            -scores[i],
+            eligible[i][1].sha256_short,
         ))
+        eligible = [eligible[i] for i in order]
         if auto_fetched and k >= 5 and len(eligible) > k:
             _feat_set = {"award", "oral", "spotlight"}
             def _is_feat(pair_item: tuple[RawPaper, Any]) -> bool:
@@ -1556,6 +1566,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     progress.emit_stage("peers", "running", f"Assembling reference pool for {args.ref_venue} ({prior_yr})")
     comparison_preset = args.comparison_preset
     auto_fetched = False
+    preferred_paths = []
     if args.refs_dir:
         refs_dir = Path(args.refs_dir)
     else:
@@ -1572,7 +1583,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         eff_topic = (getattr(args, "ref_topic", "") or "").strip()
         if not eff_topic and ref_selection == "topic_matched":
             eff_topic = extract_candidate_topic_query(cand, max_terms=5)
-        query_text = (cand.abstract or cand.raw_text) if ref_selection == "topic_matched" else ""
+        query_text = retrieval_text(cand) if ref_selection == "topic_matched" else ""
         if comparison_preset:
             print(
                 f"[0/4] Fetching {required_k} matched {comparison_preset['venue']} "
@@ -1582,14 +1593,15 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
                 query_text or eff_topic, args.ref_venue, ref_year=prior_yr,
                 candidate_title=cand.title, top_k=max(40, required_k),
             )
-            download_preset_peers(comparison_preset, matches, k=required_k, cache_dir=refs_dir,
-                                  max_attempts=len(matches))
+            downloaded = download_preset_peers(comparison_preset, matches, k=required_k, cache_dir=refs_dir,
+                                               max_attempts=len(matches))
+            preferred_paths = downloaded["pdf_paths"]
         else:
             print(
                 f"[0/4] Auto-fetching {required_k} same-field accepted {args.ref_venue} ({prior_yr}) papers "
                 f"(subfield: {eff_topic or 'venue-wide'}) via presets, OpenAlex, or arXiv into {refs_dir}..."
             )
-            fetch_venue_references(
+            preferred_paths = fetch_venue_references(
                 venue=args.ref_venue, year=prior_yr, out_dir=refs_dir, count=required_k, topic=eff_topic,
                 candidate_text=query_text, candidate_title=cand.title, seed=args.seed,
             )
@@ -1599,6 +1611,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
     pool_audit = _load_stage1_pool(
         cand, refs_dir, venue=args.ref_venue, k=max(0, eff_k), ref_selection=ref_selection,
         seed=args.seed, auto_fetched=auto_fetched, comparison_preset=comparison_preset,
+        preferred_paths=frozenset(preferred_paths),
     )
     refs = pool_audit.valid_refs
     enrich_peer_tiers_from_presets(
@@ -1617,7 +1630,7 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
             args.ref_venue,
             prior_yr,
             topic=eff_topic,
-            candidate_text=cand.abstract or cand.raw_text,
+            candidate_text=retrieval_text(cand),
             candidate_title=cand.title,
             limit=max(required_k, 10),
         )
@@ -1983,10 +1996,11 @@ def _write_evaluation_outputs(
     ref_venue = getattr(args, "ref_venue", None) or args.venue
     payload["ref_venue"] = ref_venue
     target_label = f"{args.venue} {args.year}" if args.year else str(args.venue)
-    if normalize_venue_name(ref_venue) != normalize_venue_name(args.venue) or (
-        normalize_venue_name(args.venue) == "ICML" and args.year == 2027
-    ):
-        report_md += f"\n\nThis {target_label} evaluation uses the {ref_venue} {payload['ref_year']} reference pool.\n"
+    has_recommendation = defaults_to_iclr_2027(args.venue, args.year)
+    if normalize_venue_name(ref_venue) != normalize_venue_name(args.venue) or has_recommendation:
+        recommended = has_recommendation and (ref_venue, payload["ref_year"]) == ("ICLR", 2027)
+        tag = " (recommended)" if recommended else ""
+        report_md += f"\n\nThis {target_label} evaluation uses the {ref_venue} {payload['ref_year']} reference pool{tag}.\n"
     provisional_meta = _provisional_stage2_metadata(payload, ref_venue)
     if provisional_meta:
         payload["provisional_top"] = provisional_meta
@@ -2252,18 +2266,25 @@ def cmd_wizard(args: argparse.Namespace) -> int:
     year_s = input("3. Target year (default: 2026): ").strip() or "2026"
     year = int(year_s) if year_s.isdigit() else None
     ref_venue = None
-    if normalize_venue_name(venue) == "ICML" and year == 2027:
-        choice = input("Reference pool [1] ICML 2026 (default) or [2] ICLR 2027 (recommended alternative)? ").strip().lower()
-        if choice not in {"", "1", "icml", "icml 2026", "2", "iclr", "iclr 2027"}:
-            print("Choose 1 for ICML 2026 or 2 for ICLR 2027.", file=sys.stderr)
+    if defaults_to_iclr_2027(venue, year):
+        target = normalize_venue_name(venue)
+        alternative = f"{target} {ICLR_2027_ALTERNATIVES[target]}"
+        choice = input(f"Reference pool [1] {alternative} or [2] ICLR 2027 (default)? ").strip().lower()
+        if choice in {"", "2", "iclr", "iclr 2027"}:
+            ref_venue = "ICLR" if choice else None
+        elif choice in {"1", target.lower(), alternative.lower()}:
+            ref_venue = target
+        else:
+            print(f"Choose 1 for {alternative} or 2 for ICLR 2027.", file=sys.stderr)
             return 2
-        ref_venue = "ICLR" if choice in {"2", "iclr", "iclr 2027"} else "ICML"
     ref_choice = input("4. Reference source — [A]uto-fetch from arXiv or [L]ocal PDF folder? (A/l, default: A): ").strip().lower()
 
     refs_dir: Path | None = None  # None lets `evaluate` fetch peers that match the candidate's topic
     if ref_choice.startswith("l"):
         refs_s = input("   Path to local folder of accepted PDFs: ").strip()
         refs_dir = Path(refs_s)
+    elif ref_venue is None and defaults_to_iclr_2027(venue, year):
+        ref_venue = "ICLR"
 
     model = input("5. Offline evaluator model (default: auto): ").strip() or "auto"
     ens = input("6. Optional 2nd model for ensemble (press Enter to skip, e.g. codex:gpt-6.2-astra): ").strip() or None
@@ -2427,7 +2448,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--no-oral", action="store_true", help="Skip Stage 2 top-tier Oral/Award cohort standing even when Stage 1 reaches Accept or Strong Accept")
     p_eval.add_argument("--ref-venue", default=None,
                         help="Optional alternate preset venue for the reference peer pool (keeps target venue prior, noise, and page limit).")
-    p_eval.add_argument("--ref-year", type=int, default=None, help="Prior year for auto-fetched references (default: year - 1)")
+    p_eval.add_argument("--ref-year", type=int, default=None, help="Preferred reference year (ICLR 2027 by default for ICML and ACL 2027, otherwise prior year)")
     p_eval.add_argument("--ref-topic", default="", help="Optional topic keyword override (auto-extracted from draft by default)")
     p_eval.add_argument("--ref-selection", choices=["topic_matched", "random"], default="topic_matched", help="Peer selection strategy: topic_matched (same subfield, default) or random (venue-wide)")
     p_eval.add_argument("--venue", required=True, help="Target venue name (e.g., ICLR, NeurIPS, ICML, CVPR, ISCA, or any custom venue)")

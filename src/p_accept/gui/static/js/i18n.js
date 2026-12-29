@@ -3,7 +3,7 @@
 
 const DICT = {
   en: {
-    brandVersion: "v4.2",
+    brandVersion: "v4.3",
     tabConfigure: "Configure",
     tabLive: "Live Run",
     tabReport: "Forensic Report",
@@ -95,6 +95,7 @@ const DICT = {
 
     secRefs: "Reference Peer Pool",
     modePreset: "Default Venue Preset",
+    modeIclrPreset: "Default Venue Preset",
     modePresetSub: "Auto same-venue prior year",
     modeOtherPreset: "Other Preset Pool",
     modeOtherPresetSub: "Pick any bundled catalog",
@@ -105,7 +106,7 @@ const DICT = {
     otherPresetProvisionalHint: "ICLR 2027 has no official award/oral list yet; if Stage 2 runs, it uses 39 unanimous 4/4 papers as provisional proxies.",
     useDefaultPoolOption: "Default (target venue)",
     labelRefSelection: "Selection strategy",
-    selTopicMatched: "Topic matched (TF-IDF)",
+    selTopicMatched: "Topic matched",
     selRandom: "Random cohort",
     labelRefTopic: "Topic hint (optional)",
     labelUploadRefs: "Upload reference PDFs",
@@ -195,7 +196,7 @@ const DICT = {
     emptyCandidateTitle: "No Specimen Loaded",
     emptyCandidateDesc: "Drop a manuscript PDF on the left or pick a sample report (CLM, Kinetix, RPU) from the masthead.",
     emptyPeersTitle: "Same-Field Peer Preview",
-    emptyPeersDesc: "Select a manuscript and venue, then click Preview Top-15 Peers to inspect TF-IDF neighbors at zero LLM tokens.",
+    emptyPeersDesc: "Select a manuscript and venue, then click Preview Top-15 Peers to inspect related papers at zero LLM tokens.",
     emptyBlindTitle: "Blind Masking Audit",
     emptyBlindDesc: "Click Inspect Blinding Preview to run local zero-token anonymization and verify zero identity leakage.",
     blindPassed: "Zero-leakage blinding check passed.",
@@ -206,7 +207,7 @@ const DICT = {
     colRank: "#",
     colPaper: "Paper",
     colTier: "Tier",
-    colSim: "TF-IDF",
+    colSim: "Match",
     colPages: "Pages",
     colProvenance: "Source",
     colMeanRank: "Mean Rank",
@@ -314,7 +315,7 @@ const DICT = {
     },
   },
   zh: {
-    brandVersion: "v4.2",
+    brandVersion: "v4.3",
     tabConfigure: "参数配置",
     tabLive: "实时运行",
     tabReport: "取证报告",
@@ -404,6 +405,7 @@ const DICT = {
 
     secRefs: "同域参考论文池",
     modePreset: "默认同会议预设",
+    modeIclrPreset: "默认会议预设",
     modePresetSub: "自动检索本会议往年录用",
     modeOtherPreset: "使用其他预设参考池",
     modeOtherPresetSub: "任选内置会议目录",
@@ -414,7 +416,7 @@ const DICT = {
     otherPresetProvisionalHint: "ICLR 2027 尚未公布正式奖项/口头报告名单；仅在触发 Stage 2 时暂用 39 篇全 4/4 满分论文作参照。",
     useDefaultPoolOption: "默认（同目标会议）",
     labelRefSelection: "抽样策略",
-    selTopicMatched: "主题匹配（TF-IDF）",
+    selTopicMatched: "主题匹配",
     selRandom: "随机抽样",
     labelRefTopic: "主题关键词提示（可选）",
     labelUploadRefs: "上传参考论文 PDF",
@@ -502,7 +504,7 @@ const DICT = {
     emptyCandidateTitle: "尚未载入文档",
     emptyCandidateDesc: "请在左侧拖放待审稿件 PDF，或点击顶栏样本（CLM、Kinetix、RPU）立即查看报告。",
     emptyPeersTitle: "同域论文预览",
-    emptyPeersDesc: "选择稿件与会议后，点击“预览 Top-15 同域论文”即可零 Token 检索 TF-IDF 邻居。",
+    emptyPeersDesc: "选择稿件与会议后，点击“预览 Top-15 同域论文”即可零 Token 检索相近论文。",
     emptyBlindTitle: "盲审脱敏审计",
     emptyBlindDesc: "点击“检查盲审脱敏预览”可零 Token 执行本地匿名化并核查身份泄露。",
     blindPassed: "零泄露盲审脱敏检查通过。",

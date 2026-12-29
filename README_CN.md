@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1><img src="figures/p_accept_icon.svg" width="40" height="40" alt="P-Accept" align="absmiddle">&nbsp; P-Accept v4.2</h1>
+<h1><img src="figures/p_accept_icon.svg" width="40" height="40" alt="P-Accept" align="absmiddle">&nbsp; P-Accept v4.3</h1>
 
 ### 不用等几个月才拿到审稿意见。投稿前，先看看你的论文处在什么水平。
 
@@ -12,7 +12,7 @@
 
 [English](README.md) · [简体中文](README_CN.md) · [快速上手](#快速上手) · [本地 GUI](#本地可视化工作台v42-新增) · [中文报告示例](examples/example_report_ICLR2025_Oral_zh.pdf) · [实验结果](RESULTS.md)
 
-[![版本](https://img.shields.io/badge/version-v4.2-0f172a.svg)](pyproject.toml)
+[![版本](https://img.shields.io/badge/version-v4.3-0f172a.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1d4ed8.svg)](pyproject.toml)
 [![MIT 许可证](https://img.shields.io/badge/license-MIT-0d9488.svg)](LICENSE)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-Codex%20%C2%B7%20Claude%20%C2%B7%20Gemini%20%C2%B7%20Cursor-15803d.svg)](#快速上手)
@@ -26,7 +26,15 @@
 
 **AI 给你的论文打了 7 分。那去年中稿的论文能得几分？**
 
-P-Accept 默认从目标会议上一年录用的论文中找出十篇相关工作，隐去身份信息，再把你的稿件混入其中，打乱顺序进行盲评。
+P-Accept 从已录用的论文中找出十篇相关工作，隐去身份信息，再把你的稿件混入其中，打乱顺序进行盲评。大部分会议使用上一届的论文。**ICML 2027 和 ACL 2027 默认使用 ICLR 2027**，让作者可以与较新的研究对比。
+
+## v4.3 更新
+
+- **先检查投稿要求。** 如果发现可能导致直接拒稿的问题，系统会在调用模型前暂停。查看[单页警告](examples/example_report_ACL2027_Desk_warning.pdf)后，你可以返回修改，也可以继续评估。通过检查后自动继续。
+- **匹配更相关的工作。** 检索 ICLR 2026 和 2027 论文时，系统结合关键词和摘要特征，分别比较研究问题、方法和实验条件。[查看检索实验](docs/peer-search.md)。
+- **减少核查开销。** 阶段 C 保留质疑与证据核查（C1/C2），去掉六次两两裁决（C3）。六维图仍包含否决抵抗力，清晰度评分保持不变。
+
+在另外 300 篇 ICLR 2027 稿件中，前 40 条检索结果至少包含一篇作者所引论文的比例从 **43% 提高到 55%**。前十条的命中率从 **24% 提高到 29%**，但提升幅度仍有不确定性。
 
 ## 投稿前检查
 
@@ -159,15 +167,17 @@ Kinetix 在创新性上排第 2，实验排名则接近第 5。[评审速览](fi
 
 评估**清晰度**时，P-Accept 根据模型为每篇匿名论文生成的技术摘要，比较论文对论点、假设和方法的表述是否准确。这个排名与读者对原文的评价有多一致，目前还缺乏充分证据。
 
-### 为 ICML 2027 选择参照论文集
+### 为 ICML 2027 或 ACL 2027 选择参照论文集
 
-评估 ICML 2027 稿件时，默认使用 **ICML 2026** 录用论文。如需更新的参照论文，可在图形界面或向导中选择 **ICLR 2027**，也可在 `evaluate` 或 `search-peers` 命令中添加 `--ref-venue ICLR`。
+两者默认使用 **ICLR 2027** 录用论文。如果想和同一会议的论文比较，可以在图形界面或向导中选择 **ICML 2026** 或 **ACL 2025**。也可在 `search-peers` 或 `evaluate` 命令中指定 `--ref-venue`。
 
 ```bash
-p-accept evaluate --candidate ./draft.pdf --venue ICML --year 2027 --ref-venue ICLR --out ./review.pdf
+p-accept search-peers --candidate ./draft.pdf --venue ICML --year 2027
+p-accept evaluate --candidate ./draft.pdf --venue ICML --year 2027 --ref-venue ICML --out ./review.pdf
+p-accept evaluate --candidate ./draft.pdf --venue ACL --year 2027 --ref-venue ACL --out ./review.pdf
 ```
 
-每次评估只使用一组参照论文，生成一份报告。你也可以在图形界面工作台的「**使用其他预设参考池**」或通过 `--ref-venue <会议> --ref-year <年份>` 从全部内置目录中任选其他参考池；录用率先验、审稿噪声和页数限制始终沿用目标会议的设置。2027 目标年份选择 ICLR 2027 时使用同年校正。可用 `--refs-dir PATH` 指定本地 PDF 目录，并将高分参照论文放在 `PATH/oral/` 下。跨会议预设模式按标题或来源记录匹配录用论文目录。常规 ICLR 2027 评估仍默认使用 ICLR 2026 的参照论文。
+每次评估只使用一组参照论文，生成一份报告。你也可以在图形界面工作台的「**使用其他预设参考池**」或通过 `--ref-venue <会议> --ref-year <年份>` 从全部内置目录中任选其他参考池；录用率先验、审稿噪声和页数限制始终沿用目标会议的设置。2027 目标年份选择 ICLR 2027 时使用同年校正。可用 `--refs-dir PATH` 指定本地 PDF 目录，并将高分参照论文放在 `PATH/oral/` 下。若使用本地 ICLR 2027 论文，请同时指定 `--ref-venue ICLR --ref-year 2027`。跨会议预设模式按标题或来源记录匹配录用论文目录。常规 ICLR 2027 评估仍默认使用 ICLR 2026 的参照论文。
 
 [ICLR 2027 目录](DATA_SOURCES.md#iclr-2027) 收录了 10,876 篇已确认录用的论文。其中 39 篇获得全体审稿人满分（4/4），在官方名单公布前，暂用作第二阶段的**最佳论文及口头报告参照组**。可用 `p-accept search-peers --candidate ./draft.pdf --venue ICLR --ref-year 2027 --oral-only` 在本地预览。
 

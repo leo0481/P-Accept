@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from p_accept.presets import reference_pool_choice
+from p_accept.presets import defaults_to_iclr_2027, reference_pool_choice
 from p_accept.protocol import TOKEN_MODES
 
 _REF_SELECTIONS = ("topic_matched", "random")
@@ -201,7 +201,8 @@ class EvaluationRequest:
         year = _opt_int(raw, "year", (1990, 2100))
         ref_venue = _opt_str(raw, "ref_venue")
         ref_year = _opt_int(raw, "ref_year", (1990, 2100))
-        if ref_venue:
+        refs_id = _opt_str(raw, "refs_id")
+        if ref_venue or (not refs_id and ref_year is None and defaults_to_iclr_2027(venue, year)):
             try:
                 ref_venue, ref_year = reference_pool_choice(venue, year, ref_venue, ref_year)
             except ValueError as exc:
@@ -212,7 +213,7 @@ class EvaluationRequest:
             venue=venue,
             year=year,
             ref_venue=ref_venue,
-            refs_id=_opt_str(raw, "refs_id"),
+            refs_id=refs_id,
             oral_refs_id=_opt_str(raw, "oral_refs_id"),
             ref_year=ref_year,
             ref_topic=_require_str(raw, "ref_topic", allow_empty=True) if "ref_topic" in raw else "",

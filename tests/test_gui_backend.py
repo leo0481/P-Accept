@@ -702,25 +702,36 @@ def _wait_for_job_state(client: _GuiClient, job_id: str, targets: set[str], time
     raise AssertionError(f"Job {job_id} did not reach {targets}; last={last}")
 
 
-def test_icml_peer_selector_keeps_icml_calibration(gui_env):
+@pytest.mark.parametrize(("target", "prior"), [("ICML", 2026), ("ACL", 2025)])
+def test_2027_peer_selector_keeps_target_calibration(gui_env, target, prior):
     client = gui_env["client"]
     _, cfg = client.get_json("/api/config")
-    req = {"candidate_id": cfg["prefill"]["candidate_id"], "venue": "ICML",
+    req = {"candidate_id": cfg["prefill"]["candidate_id"], "venue": target,
+           "year": 2027, "model": "claude-cli:opus"}
+    status, baseline = client.post_json("/api/preflight-check", req)
+    assert status == 200 and baseline["venue_info"]["venue"] == target
+    for options, source, year in [({}, "ICLR", 2027), ({"ref_venue": target}, target, prior)]:
+        status, preview = client.post_json("/api/preflight-check", {**req, **options})
+        assert status == 200 and preview["venue_info"] == baseline["venue_info"]
+        argv = preview["cli_preview"]
+        assert argv[argv.index("--ref-venue") + 1] == source
+        assert argv[argv.index("--ref-year") + 1] == str(year)
+        status, peers = client.post_json("/api/peers/search", {**req, **options})
+        assert status == 200 and peers["preset"]["key"] == f"{source.lower()}_{year}"
+        assert peers["main_body_page_limit"] == baseline["venue_info"]["main_body_page_limit"]
+
+    refs = gui_env["ctx"].files.register_path(gui_env["cwd"], role="refs_dir")
+    status, local = client.post_json("/api/preflight-check", {**req, "refs_id": refs["id"]})
+    assert status == 200 and "--refs-dir" in local["cli_preview"] and "--ref-venue" not in local["cli_preview"]
+
+
+def test_manual_cross_venue_pools(gui_env):
+    client = gui_env["client"]
+    _, cfg = client.get_json("/api/config")
+    req = {"candidate_id": cfg["prefill"]["candidate_id"], "venue": "ICML", "ref_venue": "ICLR",
            "year": 2027, "model": "claude-cli:opus"}
     status, baseline = client.post_json("/api/preflight-check", req)
     assert status == 200
-    status, default_peers = client.post_json("/api/peers/search", req)
-    assert status == 200 and default_peers["preset"]["key"] == "icml_2026"
-    req["ref_venue"] = "ICLR"
-    status, preview = client.post_json("/api/preflight-check", req)
-    assert status == 200 and preview["venue_info"] == baseline["venue_info"]
-    argv = preview["cli_preview"]
-    assert argv[argv.index("--ref-venue") + 1] == "ICLR"
-    assert argv[argv.index("--ref-year") + 1] == "2027"
-    status, peers = client.post_json("/api/peers/search", req)
-    assert status == 200
-    assert peers["preset"]["key"] == "iclr_2027"
-    assert peers["main_body_page_limit"] == baseline["venue_info"]["main_body_page_limit"]
     # General cross-venue preset selection works across venues/years and preserves target calibration.
     status, alt_pre = client.post_json("/api/preflight-check", {**req, "ref_year": 2026})
     assert status == 200 and alt_pre["venue_info"] == baseline["venue_info"]
@@ -730,7 +741,7 @@ def test_icml_peer_selector_keeps_icml_calibration(gui_env):
         "year": 2027, "model": "claude-cli:opus",
     }
     status, n_base = client.post_json("/api/preflight-check", neurips_base)
-    assert status == 200
+    assert status == 200 and "--ref-venue" not in n_base["cli_preview"]
     n_cross = {**neurips_base, "ref_venue": "ICLR", "ref_year": 2027}
     status, n_pre = client.post_json("/api/preflight-check", n_cross)
     assert status == 200 and n_pre["venue_info"] == n_base["venue_info"]

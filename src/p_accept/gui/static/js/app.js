@@ -433,8 +433,10 @@ function activeVenueName() {
     : state.form.venue;
 }
 
-function icmlPoolChoice() {
-  return state.form.venue === "ICML" && Number(state.form.year) === 2027;
+const ICLR_2027_ALTERNATIVES = { ICML: "icml_2026", ACL: "acl_2025" };
+
+function defaultsToIclr2027() {
+  return Number(state.form.year) === 2027 && Object.hasOwn(ICLR_2027_ALTERNATIVES, state.form.venue);
 }
 
 function sortedPresets() {
@@ -456,6 +458,7 @@ function defaultOtherPresetKey() {
   const presets = sortedPresets();
   if (!presets.length) return "";
   const vName = activeVenueName().toUpperCase();
+  if (defaultsToIclr2027()) return ICLR_2027_ALTERNATIVES[state.form.venue];
   if (vName !== "ICLR" && findPresetByKey("iclr_2027")) return "iclr_2027";
   if (vName === "ICLR" && findPresetByKey("icml_2026")) return "icml_2026";
   const other = presets.find((p) => String(p.venue || "").toUpperCase() !== vName);
@@ -480,8 +483,8 @@ function referenceSelection() {
     const p = activeOtherPreset();
     if (p) return { ref_venue: p.venue, ref_year: Number(p.year) };
   }
-  if (icmlPoolChoice()) {
-    return { ref_venue: "ICML", ref_year: 2026 };
+  if (state.refMode === "preset" && defaultsToIclr2027()) {
+    return { ref_venue: "ICLR", ref_year: 2027 };
   }
   return { ref_year: state.form.refYear ? Number(state.form.refYear) : null };
 }
@@ -504,19 +507,19 @@ function selectReferencePool(mode, presetKey = "") {
     state.form.otherPresetKey = "";
   }
   state.preflight = null;
-  if (mode !== "local") state.peersResult = null;
+  state.peersResult = null;
   renderConfigure();
-  if (mode !== "local") renderViewer();
+  renderViewer();
 }
 
 function syncYearInput(rawYear) {
-  const wasIcml = icmlPoolChoice();
+  const wasIclrDefault = defaultsToIclr2027();
   state.form.year = rawYear;
   state.peersResult = null;
   state.preflight = null;
   state.resolvedVenueMeta = null;
   const isFourDigitYear = /^\d{4}$/.test(String(rawYear || "").trim());
-  if (wasIcml !== icmlPoolChoice() || isFourDigitYear) {
+  if (wasIclrDefault !== defaultsToIclr2027() || isFourDigitYear) {
     if (isFourDigitYear) {
       refreshVenueMeta();
       runPageCheck();
@@ -540,25 +543,19 @@ function commitYearInput(rawYear) {
 }
 
 function buildVenueRefPoolField(otherPreset) {
-  if (icmlPoolChoice()) {
-    const curVal = state.refMode === "other_preset" && otherPreset ? otherPreset.key : "icml_2026";
-    const quickOpts = [
-      el("option", { value: "icml_2026", selected: curVal === "icml_2026", text: "ICML 2026" }),
-      el("option", { value: "iclr_2027", selected: curVal === "iclr_2027", text: "ICLR 2027" }),
-    ];
-    if (otherPreset && otherPreset.key !== "icml_2026" && otherPreset.key !== "iclr_2027") {
-      quickOpts.push(el("option", {
-        value: otherPreset.key,
-        selected: true,
-        text: `${otherPreset.venue} ${otherPreset.year}`,
-      }));
-    }
+  if (defaultsToIclr2027() && state.refMode !== "local") {
+    const prior = findPresetByKey(ICLR_2027_ALTERNATIVES[state.form.venue]);
+    const curVal = otherPreset?.key || "iclr_2027";
+    const choices = [prior, findPresetByKey("iclr_2027")].filter(Boolean);
+    if (otherPreset && !choices.some(p => p.key === otherPreset.key)) choices.push(otherPreset);
     return el("div", { class: "field" }, [
       el("label", { for: "sel-ref-venue", text: t("labelReferencePool") }),
       el("select", {
         id: "sel-ref-venue",
-        onchange: (ev) => selectReferencePool(ev.target.value === "icml_2026" ? "preset" : "other_preset", ev.target.value),
-      }, quickOpts),
+        onchange: (ev) => selectReferencePool(ev.target.value === "iclr_2027" ? "preset" : "other_preset", ev.target.value),
+      }, choices.map(p => el("option", {
+        value: p.key, selected: p.key === curVal, text: `${p.venue} ${p.year}`,
+      }))),
     ]);
   }
   if (state.refMode === "other_preset" && otherPreset) {
@@ -639,6 +636,7 @@ function buildCliPreviewString() {
   if (f.paperType === "short") parts.push("--paper-type", "short");
   if (f.year) parts.push("--year", String(f.year));
   const refs = referenceSelection();
+  if (state.refMode === "local" && state.uploadedRefPool) parts.push("--refs-dir", "<local-folder>");
   if (refs.ref_venue) parts.push("--ref-venue", refs.ref_venue);
   if (refs.ref_year) parts.push("--ref-year", String(refs.ref_year));
   if (f.acceptRate !== "") parts.push("--accept-rate", String(f.acceptRate));
@@ -906,11 +904,13 @@ async function runPeerPreview() {
   renderConfigure();
   renderViewer();
   try {
+    const refs = referenceSelection();
+    if (state.refMode === "local" && state.uploadedRefPool) refs.refs_id = state.uploadedRefPool.refs_id;
     state.peersResult = await api.searchPeers({
       candidate_id: state.candidate.id,
       venue: activeVenueName(),
       year: state.form.year ? Number(state.form.year) : null,
-      ...referenceSelection(),
+      ...refs,
       top: 15,
       oral_only: state.peersOralOnly,
     });
@@ -1331,7 +1331,7 @@ function openOverrideModal(pre) {
 
 function buildDiagnosticSummary() {
   const lines = [
-    `P-Accept GUI: v4.2`,
+    `P-Accept GUI: ${t("brandVersion")}`,
     `Target Venue: ${activeVenueName()} ${state.form.year || ""}`.trim(),
     `Protocol Mode: ${state.form.tokenMode} | Model: ${state.form.model || "auto"}`,
   ];
@@ -1419,7 +1419,7 @@ function renderBenchmarksContent(host, data) {
 
   // Compact top summary strip instead of raw JSON key dumps
   const metaCells = [
-    statCell(t("benchVersion"), "v4.2"),
+    statCell(t("benchVersion"), data.version),
     data.source ? statCell(t("benchSource"), String(data.source).split("/").pop()) : null,
     headline.length ? statCell(t("benchSplits"), String(headline.length)) : null,
     safeToyRow ? statCell(t("benchSafeToy"), "0 / 243") : null,
@@ -1729,7 +1729,8 @@ function buildVenueSection() {
       }),
     ]),
     grid,
-    icmlPoolChoice() ? el("p", { class: "field-hint", text: t("icmlPoolHint") }) : null,
+    defaultsToIclr2027() && vName === "ICML" && state.refMode !== "local"
+      ? el("p", { class: "field-hint", text: t("icmlPoolHint") }) : null,
     readout,
     poolHint,
   ]);
@@ -1744,7 +1745,10 @@ function buildRefsSection() {
       class: "seg-btn",
       "aria-pressed": String(state.refMode === "preset"),
       onclick: () => selectReferencePool("preset"),
-    }, [el("strong", { text: t("modePreset") }), el("span", { text: t("modePresetSub") })]),
+    }, [
+      el("strong", { text: t(defaultsToIclr2027() ? "modeIclrPreset" : "modePreset") }),
+      el("span", { text: defaultsToIclr2027() ? "ICLR 2027" : t("modePresetSub") }),
+    ]),
     el("button", {
       type: "button",
       class: "seg-btn",
@@ -1788,7 +1792,7 @@ function buildRefsSection() {
       }
       if (last) {
         state.uploadedRefPool = { pool_id: last.pool_id, refs_id: last.refs_id || last.pool_id, pdf_count: last.pdf_count };
-        renderConfigure();
+        selectReferencePool("local");
         showToast(`${files.length} PDF(s) uploaded`, "ok");
       }
     } catch (err) {
@@ -1836,7 +1840,7 @@ function buildRefsSection() {
           try {
             const rec = await api.registerPath(val, "refs_dir");
             state.uploadedRefPool = { pool_id: rec.id, refs_id: rec.id, pdf_count: rec.pdf_count };
-            renderConfigure();
+            selectReferencePool("local");
             showToast(rec.name, "ok");
           } catch (err) {
             showToast(err.message, "error");

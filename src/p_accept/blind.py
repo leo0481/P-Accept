@@ -569,6 +569,22 @@ def _strip_preamble_keep_from_abstract(
     return abstract_text, body_text, preamble_names
 
 
+def retrieval_text(paper: RawPaper) -> str:
+    """Use the same abstract for catalog previews, peer download and local selection."""
+    if (paper.abstract or "").strip():
+        return paper.abstract.strip()
+    if _ABSTRACT_RE.search(paper.raw_text):
+        abstract, body, _ = _strip_preamble_keep_from_abstract(paper.raw_text, title=paper.title)
+        return abstract or body or paper.raw_text
+    # Without an abstract heading, the splitter can mistake a short page label or
+    # a title for a complete abstract. Prefer the introduction or the full opening.
+    if Path(paper.source_path or "").suffix.lower() == ".pdf":
+        intro = re.search(r"(?im)^\s*(?:1\.?\s+|I\.?\s+)?introduction\b", paper.raw_text[:4500])
+        if intro:
+            return paper.raw_text[intro.start():].lstrip()
+    return paper.raw_text
+
+
 _TECHNICAL_APPENDIX_HEADER_RE = re.compile(
     r"(?im)^[^\S\r\n]*(?:(?:#{1,4}|\*{2})[^\S\r\n]*)?"
     r"(?P<header>(?:"

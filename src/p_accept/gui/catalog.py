@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from p_accept.blind import RawPaper, _strip_preamble_keep_from_abstract, blind_pdf_file
+from p_accept.blind import RawPaper, blind_pdf_file, retrieval_text
 from p_accept.calibration import PriorAdjustedCalibrator, load_calibrator
 from p_accept.cli import (
     DEFAULT_WEIGHTS_V41_LW_JSON,
@@ -292,7 +292,7 @@ class CatalogService:
         top: int = 15,
         oral_only: bool = False,
     ) -> dict[str, Any]:
-        """Run 0-token local TF-IDF peer search against bundled accepted-paper catalogs."""
+        """Run 0-token local peer search against bundled accepted-paper catalogs."""
         if not candidate_path.is_file():
             raise GuiError(404, "FILE_NOT_FOUND", f"Candidate not found: {candidate_path.name}")
         try:
@@ -312,12 +312,8 @@ class CatalogService:
                 min_required=1,
             )
         else:
-            query_text = candidate.abstract or candidate.raw_text
-            if candidate_path.suffix.lower() == ".pdf" and not candidate.abstract:
-                abstract, _, _ = _strip_preamble_keep_from_abstract(candidate.raw_text, title=candidate.title)
-                query_text = abstract or candidate.raw_text
             preset, matches = search_preset_peers(
-                query_text,
+                retrieval_text(candidate),
                 ref_venue,
                 target_year=year,
                 ref_year=ref_year,
