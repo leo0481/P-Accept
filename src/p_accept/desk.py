@@ -18,6 +18,7 @@ PROFILES = {
         "https://aclrollingreview.org/cfp",
         "https://aclrollingreview.org/authorchecklist",
         "https://acl-org.github.io/ACLPUB/formatting.html",
+        "https://github.com/acl-org/acl-style-files",
     ]),
     ("ICML", 2027): (8, [
         "https://icml.cc/Conferences/2027/AuthorInstructions",
@@ -130,6 +131,51 @@ TRAILING = {
 }
 
 
+def _acl_page(page, rows):
+    """ACL review style uses A4, two 77 mm columns and an outer line ruler."""
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    ruler = set()
+    left = right = 0
+    anonymous = False
+    for block in page.get_text("dict", flags=flags)["blocks"]:
+        for line in block.get("lines", []):
+            x, y, end, _ = line["bbox"]
+            value = " ".join("".join(s["text"] for s in line["spans"]).split())
+            if (end < 50 or x > 545) and re.fullmatch(r"\d{3,4}", value):
+                ruler.add(value)
+            if not (50 < x < 545 and 60 < y < 780 and value and not value.isdigit()):
+                continue
+            rows.append((x, value))
+            if y < 220 and "anonymous acl submission" in value.lower():
+                anonymous = True
+            if len(value) >= 25 and any(10.4 <= s["size"] <= 11.6 and
+                                        re.search("times|nimbusrom|termes", s["font"], re.I)
+                                        for s in line["spans"]):
+                left += abs(x - 70.9) < 13 and end <= 296
+                right += abs(x - 306.1) < 13 and end <= 531
+    return {"anonymous": anonymous, "ruler": len(ruler) >= 10,
+            "columns": min(left, right) >= 6 and left + right >= 24,
+            "a4": abs(page.rect.width - 595) <= 3 and abs(page.rect.height - 842) <= 3}
+
+
+def _acl_layout(pages, main, add):
+    body = pages[:main]
+    missing = []
+    if not all(p["a4"] for p in pages):
+        missing.append("A4")
+    if not pages[0]["anonymous"]:
+        missing.append("anonymous title block")
+    # Allow for full-page figures and a partial last page.
+    if sum(p["ruler"] for p in body) <= main // 2:
+        missing.append("line numbers")
+    if sum(p["columns"] for p in body) <= main // 2:
+        missing.append("two columns of 11 pt Times text")
+    if missing:
+        add("layout", "risk", "Use the official ACL review template. Check " + ", ".join(missing) + ".")
+    else:
+        add("layout", "pass", "Visible features match the anonymous ACL review layout on A4.")
+
+
 def _icml_page(page, number: int, text: str, rows) -> tuple[str, dict[str, bool]]:
     """Visible anchors measured in points on the official ICML 2027 review example."""
     rules = [d["rect"].y0 for d in page.get_drawings()
@@ -223,6 +269,8 @@ def _scan_pdf(path: Path, profile: str, add, layout) -> list[str]:
             if profile == "ICML":
                 text, cues = _icml_page(page, n, text, rows)
                 layout.append(cues)
+            elif profile == "ACL":
+                layout.append(_acl_page(page, rows))
             pages.append(text)
             uri_list = [a.get("uri", "") or "" for a in page.get_links()]
             uris.extend(uri_list)
@@ -230,16 +278,17 @@ def _scan_pdf(path: Path, profile: str, add, layout) -> list[str]:
             expected = {"ACL": (595, 842), "ICML": (612, 792)}.get(profile)
             if expected and (abs(rect.width - expected[0]) > 3 or abs(rect.height - expected[1]) > 3):
                 sizes.append(n)
+            # ACL rounds the text height to whole lines. Final glyphs can reach 66 pt from the bottom.
             if profile == "ACL" and any(
-                (x < 67 or y < 67 or x1 > rect.width - 67 or y1 > rect.height - 67)
+                (x < 67 or y < 67 or x1 > rect.width - 67 or y1 > rect.height - 65)
                 and not w.isdigit() for x, y, x1, y1, w, *_ in page.get_text("words")
             ):
                 margins.append(n)
             if any(span["type"] == 3 or span.get("opacity") == 0 for span in page.get_texttrace()):
                 hidden.append(n)
             fonts.update(f[0] for f in page.get_fonts() if f[2] == "Type3")
-        if profile == "ICML":
-            check_references(rows, HEADING, add)
+        if profile in {"ICML", "ACL"}:
+            check_references(rows, HEADING, add, profile)
         if expected:
             size = "A4" if profile == "ACL" else "US Letter"
             add("paper_size", "review" if sizes else "pass",
@@ -342,7 +391,9 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
             else:
                 detail += f" P-Accept minimum is {minimum}."
         add("length", status, detail + " Check mixed pages and section boundaries.")
-        if layout:
+        if profile == "ACL":
+            _acl_layout(layout, main, add)
+        elif profile == "ICML":
             _icml_layout(layout, main, add)
     else:
         add("length", "manual", f"Count main content on the rendered PDF. Page budget: {budget or 'unverified'}.")

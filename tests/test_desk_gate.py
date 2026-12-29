@@ -71,7 +71,7 @@ def case_text(track, variant):
         expected = {"length", rule}
     else:
         expected = {rule} if variant in INVALID else set()
-    if venue == "ICML":
+    if venue in {"ICML", "ACL"}:
         # These single-column snippets deliberately lack the review template.
         expected.add("layout")
     return body, expected
@@ -101,7 +101,10 @@ def test_card_is_one_page_and_score_free_without_chrome(tmp_path, monkeypatch, o
     from p_accept import cli, pdf_report
     monkeypatch.setattr(pdf_report, "_find_chrome_binary", lambda: None)
     candidate, output = tmp_path / "draft.pdf", tmp_path / "check.pdf"
-    trial(candidate, TRACKS[0], "missing_and_long" if outcome == "Desk Reject" else "at_limit")
+    if outcome == "Pass":
+        candidate = Path("examples/example_report_ACL2027_Desk_submission.pdf")
+    else:
+        trial(candidate, TRACKS[0], "missing_and_long" if outcome == "Desk Reject" else "at_limit")
     if outcome == "Unreadable":
         candidate.write_bytes(b"not a PDF")
     year = "2025" if outcome == "Review" else "2027"

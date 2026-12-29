@@ -77,7 +77,7 @@ def test_uncertain_format_gets_review(tmp_path, kwargs, expected):
 def test_appendix_and_other_profiles(tmp_path):
     refs = REFS + ["A. Further analysis", "[1] First value", "[2] Second value"]
     assert run(tmp_path, refs=refs)["status"] == "pass"
-    assert run(tmp_path, venue="ACL") is None
+    assert run(tmp_path, venue="ICLR") is None
 
 
 def test_official_icml_bibtex_example():

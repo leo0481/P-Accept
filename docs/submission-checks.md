@@ -39,6 +39,15 @@ Long papers default to eight pages. Short papers use four and require `--paper-t
 
 Verify commitment eligibility, previous versions, revisions, overlapping submissions, preprint choice, AI assistance, contributor registration, profiles, author caps and complete Responsible NLP checklist answers. A paper cannot prove these conditions by itself. [ACL 2027 call](https://2027.aclweb.org/calls/main/) · [ARR checklist](https://aclrollingreview.org/authorchecklist)
 
+Use the [official ACL review template and acl_natbib.bst](https://github.com/acl-org/acl-style-files). Both long and short papers are screened for the anonymous ACL title block, line numbers and two columns of 11-point Times text on A4. The reference check uses ACL’s full-name format, compares surnames and years with in-text citations and checks alphabetical order and hanging indents. Grouped citations can use different year orders. Verify full author names, DOIs and ACL Anthology links against the sources. Layout and name recognition are estimates, especially for figure-heavy pages and compound names.
+
+| ACL long paper | One-page result |
+|---|---|
+| [Complete manuscript](../examples/example_report_ACL2027_Desk_submission.pdf) | [Pass](../examples/example_report_ACL2027_Desk.pdf) |
+| [Same manuscript without Limitations](../examples/example_report_ACL2027_Desk_missing_limitations.pdf) | [Warning](../examples/example_report_ACL2027_Desk_warning.pdf) |
+
+Both examples are AI-generated demonstrations with ten references. Only the dedicated Limitations section differs. Neither example was submitted to ACL.
+
 ### ICML 2027 main track
 
 The main paper can use up to eight pages. Use the review LaTeX style and one submission PDF with references and appendices. The author instructions give a 50 MB submission limit. Check the live portal as well. Confirm the impact discussion, substantive AI use or explicit absence of such use, anonymous supporting code and supplementary manuscripts. [Author instructions](https://icml.cc/Conferences/2027/AuthorInstructions)
@@ -53,7 +62,7 @@ The [example manuscript](../examples/example_report_ICML2027_Desk_submission.pdf
 
 Use the official `icml2027.bst` BibTeX style with natbib. The local `reference_format` check looks at visible PDF text and column positions. Obvious citation placeholders and a clearly numbered bibliography pause evaluation. A missing or numbered heading, unmatched author–year pairs, missing years, apparent ordering problems or inconsistent hanging indents prompt manual review. The report only includes counts and advice.
 
-The [official citations and references example](https://media.icml.cc/Conferences/ICML2027/styles/example_paper.pdf) shows the expected layout. Check names, dates, titles, page ranges and links by hand. The PDF cannot establish which BibTeX style was used, whether a source exists or whether it supports the claim. Complex surnames, same-year references, appendix citations and unusual line breaks can affect matching. Other profiles keep their existing checks.
+The [official citations and references example](https://media.icml.cc/Conferences/ICML2027/styles/example_paper.pdf) shows the expected layout. Check names, dates, titles, page ranges and links by hand. The PDF cannot establish which BibTeX style was used, whether a source exists or whether it supports the claim. Complex surnames, same-year references, appendix citations and unusual line breaks can affect matching. ACL uses the separate conventions described above.
 
 ### Other editions
 

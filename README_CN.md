@@ -35,7 +35,7 @@ p-accept desk-check --venue ACL --year 2027 --paper-type short --candidate draft
 p-accept desk-check --venue ICML --year 2027 --candidate draft.pdf --out check.pdf
 ```
 
-本地检查不调用模型。对于已核实页数上限的赛道，正文比上限少三页或更多时会触发提醒。ICML 2027 的本地检查范围为 6 至 8 页正文，同时检查官方匿名评审模板的版式特征。6 页下限是 P-Accept 的本地设置，并非会议硬性要求。系统也会检查 ICML 2027 论文的作者与年份引用格式、参考文献排序和悬挂缩进。评估时自动检查目标会议要求，分别列出风险和需人工确认的事项。ACL 默认长文，短文使用 `--paper-type short`，其他赛道可选 `--paper-type other`。检测到高风险时，系统会在检索参考论文和调用模型前自动暂停，生成单独的 `*.desk-warning.pdf` 警告页。请修改后重新评估。若确认符合规定，可点击“忽略警告并继续”，或在原命令中添加 `--ignore-desk-warning`。完整报告仍保留提示。警告不代表会议已决定拒稿。详见[规则与适用范围](docs/submission-checks.md)。
+本地检查不调用模型。对于已核实页数上限的赛道，正文比上限少三页或更多时会触发提醒。ICML 2027 的本地检查范围为 6 至 8 页正文，同时检查官方匿名评审模板的版式特征。6 页下限是 P-Accept 的本地设置，并非会议硬性要求。系统也会检查 ACL 2027 和 ICML 2027 论文的作者与年份引用格式、参考文献排序和悬挂缩进。评估时自动检查目标会议要求，分别列出风险和需人工确认的事项。ACL 默认长文，短文使用 `--paper-type short`，其他赛道可选 `--paper-type other`。检测到高风险时，系统会在检索参考论文和调用模型前自动暂停，生成单独的 `*.desk-warning.pdf` 警告页。请修改后重新评估。若确认符合规定，可点击“忽略警告并继续”，或在原命令中添加 `--ignore-desk-warning`。完整报告仍保留提示。警告不代表会议已决定拒稿。详见[规则与适用范围](docs/submission-checks.md)。
 
 ## 本地可视化工作台（v4.2 新增）
 
