@@ -2574,22 +2574,77 @@ table.data-table tr:hover td {
   }
 }
 
+.desk-risk { color: var(--forensic-crimson); font-weight: 600; }
+
 .desk-warning {
-  width: min(580px, 92vw);
+  --inset: clamp(20px, 4vw, 28px);
+  width: min(516px, calc(100vw - 32px));
   max-height: 90vh;
-  padding: clamp(18px, 4vw, 32px);
+  padding: 0 var(--inset);
   background: var(--bg-surface);
   color: var(--ink-primary);
   border: 1px solid var(--border-hairline);
-  border-top: 5px solid var(--forensic-crimson);
-  border-radius: 12px;
-  line-height: 1.55;
+  border-radius: 10px;
+  box-shadow: var(--shadow-modal);
+  overflow-wrap: anywhere;
 }
-.desk-warning::backdrop { background: rgb(11 19 36 / 62%); }
-.desk-warning .desk-target { margin: 0; color: var(--ink-secondary); font-size: var(--text-sm); }
-.desk-warning h2 { margin: 6px 0; font-size: 24px; }
-.desk-warning h2, .desk-risk { color: var(--forensic-crimson); font-weight: 600; }
-.desk-warning ol { padding: 14px 20px 14px 38px; background: var(--forensic-crimson-bg); }
-.desk-warning li + li { margin-top: 9px; }
-.desk-warning a { color: var(--accent-cobalt); text-decoration: underline; }
-.desk-warning form { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.desk-warning::backdrop { background: rgb(11 19 36 / 52%); }
+.desk-meta, .desk-warning form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}
+.desk-meta {
+  justify-content: space-between;
+  margin-top: 20px;
+  font-weight: 500;
+}
+.desk-meta a { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; }
+.desk-meta a::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: url("/assets/download.svg") center / contain no-repeat;
+}
+.desk-warning h2 {
+  margin: 12px 0;
+  font: 600 27px/1.2 var(--font-serif);
+}
+/* Focus starts on the static heading. Links and buttons keep their keyboard rings. */
+.desk-warning h2:focus { outline: none; }
+.desk-warning ol {
+  margin: 0 0 24px;
+  padding-left: 0;
+  line-height: 1.45;
+  list-style: none;
+}
+.desk-warning li { text-wrap: balance; }
+.desk-warning li + li { margin-top: 15px; }
+.desk-fix {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-secondary);
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.desk-warning form {
+  border-top: 1px solid var(--border-hairline);
+  padding: 17px 0;
+}
+.desk-status { margin-right: auto; }
+.desk-warning button {
+  padding: 10px 15px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .desk-warning form { gap: 8px; }
+  .desk-status { flex-basis: 100%; }
+  .desk-warning button { flex: 1 1 auto; min-height: 44px; padding: 9px 10px; }
+}

@@ -102,6 +102,12 @@ class MockNode {{
   }}
   querySelectorAll() {{ return []; }}
 }}
+function descendants(node) {{
+  return [node, ...node.children.flatMap(descendants)];
+}}
+function nodeText(node) {{
+  return descendants(node).map(n => n.textContent).filter(Boolean).join(" ");
+}}
 function getEl(id) {{
   if (!nodes.has(id)) nodes.set(id, new MockNode("div", id));
   return nodes.get(id);
@@ -345,22 +351,44 @@ def test_desk_warning_only_continues_on_explicit_choice(tmp_path: Path) -> None:
 document.body = new MockNode("body");
 const choices = ["", "back", "continue", ""];
 const labels = [];
+let content;
 MockNode.prototype.showModal = function() {
-  const actions = this.children.find(el => el.tagName === "form");
-  labels.push(actions.children.map(button => button.value));
+  const nodes = descendants(this);
+  const link = nodes.find(node => node.tagName === "a" && node.getAttribute("download"));
+  content = {
+    text: nodeText(this),
+    issues: nodes.filter(node => node.tagName === "li").map(nodeText),
+    download: link?.getAttribute("download"),
+    href: link?.getAttribute("href"),
+  };
+  const form = nodes.find(node => node.tagName === "form");
+  labels.push(descendants(form).filter(node => node.tagName === "button").map(button => button.value));
   this.returnValue = choices.shift();
   this.onclose();
 };
 MockNode.prototype.addEventListener = function(type, action) { this["on" + type] = action; };
 MockNode.prototype.remove = function() { document.body.removeChild(this); };
 const desk_check = { venue: "ICML", year: 2027, paper_type: "main",
-  checks: [{status: "risk", detail: "Missing statement"}] };
+  checks: [
+    {status: "risk", missing_section: "Impact Statement", detail: "Missing statement"},
+    {status: "review", detail: "Inspect links"},
+    {status: "pass", detail: "Correct margins"},
+    {status: "risk", layout_issues: ["line numbers", "running header"], detail: "Incorrect layout"},
+  ] };
 const decisions = [];
 while (choices.length) {
   decisions.push(await mod.confirmDeskWarning({page_check: {desk_check}, desk_warning_pdf: "JVBERg=="}));
 }
-return {decisions, labels, remaining: document.body.children.length};
+return {decisions, labels, content, remaining: document.body.children.length};
 """)
+    content = result["content"]
+    assert "ICML 2027 · Main track" in " ".join(content["text"].split())
+    assert content["issues"] == [
+        "We couldn’t find the “Impact Statement” section. Check the heading or add the missing section.",
+        "This PDF doesn’t match the ICML review template. Check line numbers and the running header.",
+    ]
+    assert content["download"].endswith(".pdf")
+    assert content["href"].startswith("blob:")
     assert result["labels"] == [["back", "continue"]] * 4
     assert result["decisions"] == [False, False, True, False]
     assert result["remaining"] == 0
@@ -372,8 +400,8 @@ document.body = new MockNode("body");
 const calls = [];
 const choices = ["back", "continue", ""];
 MockNode.prototype.showModal = function() {
-  const reasons = this.children.find(node => node.tagName === "ol");
-  calls.push([reasons.className, reasons.children[0].textContent]);
+  const reasons = this.querySelector("#desk-reasons");
+  calls.push([reasons.className.split(" ").includes("desk-risk"), nodeText(reasons)]);
   this.returnValue = choices.shift();
   this.onclose();
 };
@@ -387,5 +415,5 @@ mod.mockEvaluationFlow(async () => screens.shift(), async req => calls.push(["st
 while (screens.length) await mod.handleStartClick();
 return calls;
 """)
-    risk = ["desk-risk", "Missing Limitations"]
+    risk = [True, "Missing Limitations"]
     assert result == [["start", False], risk, risk, ["start", True], risk, ["start", False]]

@@ -171,7 +171,8 @@ def _acl_layout(pages, main, add):
     if sum(p["columns"] for p in body) <= main // 2:
         missing.append("two columns of 11 pt Times text")
     if missing:
-        add("layout", "risk", "Use the official ACL review template. Check " + ", ".join(missing) + ".")
+        add("layout", "risk", "Use the official ACL review template. Check " + ", ".join(missing) + ".",
+            layout_issues=missing)
     else:
         add("layout", "pass", "Visible features match the anonymous ACL review layout on A4.")
 
@@ -248,7 +249,8 @@ def _icml_layout(pages: list[dict[str, bool]], main: int, add):
     if sum(p["body"] for p in body) <= main // 2:
         missing.append("10 pt Times text")
     if missing:
-        add("layout", "risk", "Use the official ICML 2027 review template. Check " + ", ".join(missing) + ".")
+        add("layout", "risk", "Use the official ICML 2027 review template. Check " + ", ".join(missing) + ".",
+            layout_issues=missing)
     else:
         add("layout", "pass", "Visible features match the ICML 2027 review layout. Confirm the style file.")
 
@@ -320,8 +322,8 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
         limit = 4
     checks = []
 
-    def add(rule, status, detail):
-        checks.append(dict(rule=rule, status=status, detail=detail))
+    def add(rule, status, detail, **context):
+        checks.append(dict(rule=rule, status=status, detail=detail, **context))
 
     if page_limit and limit and page_limit != limit:
         add("override", "review", f"Local limit {page_limit} differs from the published {limit}. Check the selected track.")
@@ -430,7 +432,8 @@ def inspect_submission(path: Path, venue: str, year: int | None, *, paper_type: 
     def section(key, title, before_refs=True):
         if key not in marks:
             add(key, "review" if sparse or not pdf or not profile else "risk",
-                f"Could not locate {title}. Verify the heading and add the required content if missing.")
+                f"Could not locate {title}. Verify the heading and add the required content if missing.",
+                missing_section=title)
             return
         i, p, numbered = marks[key]
         location = f"Page {p}" if pdf else "Text"

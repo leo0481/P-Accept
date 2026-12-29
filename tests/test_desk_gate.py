@@ -180,6 +180,7 @@ def test_icml_length_excludes_running_title_and_declarations(tmp_path, count):
 @pytest.mark.parametrize("defect", ["single", "font", "sparse", "rules", "notice", "ruler", "header", "named", "size"])
 def test_full_length_with_wrong_format_pauses(tmp_path, defect):
     d = icml_geometry(tmp_path / "review.pdf", defect=defect)
+    assert next(c for c in d["checks"] if c["rule"] == "layout")["layout_issues"]
     assert {c["rule"] for c in d["checks"] if c["status"] == "risk"} == {"layout"}
 
 

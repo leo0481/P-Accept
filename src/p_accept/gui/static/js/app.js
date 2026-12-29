@@ -957,21 +957,45 @@ async function runPreflight(req = buildEvalRequest()) {
   }
 }
 
+function deskRiskItem(item, desk) {
+  let issue = item.detail;
+  let fix;
+  if (item.layout_issues?.length) {
+    const terms = t("deskLayoutParts");
+    const parts = item.layout_issues.map(part => terms[part] || part);
+    issue = t("deskLayout").replace("{venue}", desk.venue);
+    fix = t("deskCheckLayout").replace("{items}", new Intl.ListFormat(getLang()).format(parts));
+  } else if (item.missing_section) {
+    issue = t("deskMissingSection").replace("{section}", item.missing_section);
+    fix = t(item.rule === "limitations" ? "deskAddLimitations" : "deskCheckSection");
+  }
+  const row = el("li", { text: issue });
+  if (fix) row.appendChild(el("span", { class: "desk-fix", text: fix }));
+  return row;
+}
+
 function confirmDeskWarning(pre) {
   const desk = pre.page_check.desk_check;
   const risks = desk.checks.filter(item => item.status === "risk");
+  const tracks = { main: t("deskMainTrack"), long: t("longPaper"), short: t("shortPaper") };
+  const venue = [desk.venue, desk.year].filter(Boolean).join(" ");
+  const label = [venue, tracks[desk.paper_type]].filter(Boolean).join(" · ");
   const bytes = Uint8Array.from(atob(pre.desk_warning_pdf), ch => ch.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-  const dialog = el("dialog", { class: "desk-warning", "aria-labelledby": "desk-warning-title", "aria-describedby": "desk-reasons" }, [
-    el("p", { class: "desk-target", text: [desk.venue, desk.year, desk.paper_type].filter(Boolean).join(" · ") }),
-    el("h2", { id: "desk-warning-title", text: t("deskWarningTitle") }),
-    el("p", { text: t("deskPaused") }),
-    el("ol", { id: "desk-reasons", class: "desk-risk" }, risks.map(item => el("li", { text: item.detail }))),
-    el("p", { text: t("deskChoice") }),
-    el("a", { href: url, download: "desk-warning.pdf", text: t("deskDownload") }),
+  const dialog = el("dialog", {
+    class: "desk-warning", "aria-labelledby": "desk-warning-title", "aria-describedby": "desk-reasons",
+  }, [
+    el("div", { class: "desk-meta" }, [
+      el("span", { text: label }),
+      el("a", { href: url, download: "desk-warning.pdf", text: t("deskDownload") }),
+    ]),
+    el("h2", { id: "desk-warning-title", text: t("deskWarningTitle"), tabindex: "-1", autofocus: true }),
+    el("ol", { id: "desk-reasons", class: "desk-risk" }, risks.map(item => deskRiskItem(item, desk))),
     el("form", { method: "dialog" }, [
-      el("button", { type: "submit", value: "back", autofocus: true, class: "btn-primary", text: t("deskBack") }),
-      el("button", { type: "submit", value: "continue", class: "btn-secondary", text: t("deskContinue") }),
+      el("span", { class: "desk-status", text: t("deskPaused") }),
+      el("button", { type: "submit", value: "back", class: "btn-primary", text: t("deskBack") }),
+      el("button", { type: "submit", value: "continue", class: "btn-secondary", text: t("deskContinue"),
+        title: t("deskChoice"), "aria-description": t("deskChoice") }),
     ]),
   ]);
   return new Promise(resolve => {

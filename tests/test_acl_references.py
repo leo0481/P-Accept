@@ -49,6 +49,8 @@ def test_official_acl_pair(suffix, verdict, risks):
     assert result["main_pages"] == 7 and result["total_pages"] == 8
     assert {c["rule"] for c in result["checks"] if c["status"] == "risk"} == risks
     checks = {c["rule"]: c for c in result["checks"]}
+    if "limitations" in risks:
+        assert checks["limitations"]["missing_section"] == "Limitations"
     for rule in ("layout", "margins", "reference_format"):
         assert checks[rule]["status"] == "pass"
     assert "10 references" in checks["reference_format"]["detail"]
