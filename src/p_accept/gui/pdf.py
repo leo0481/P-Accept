@@ -97,6 +97,11 @@ class PdfService:
         excess = main_body and limit and main_body > limit
         warnings = any(desk["counts"].get(k) for k in ("risk", "review", "blocked"))
         msg = f"Local desk check ({desk['paper_type']}) - {desk['counts']}"
+        risks = [item["detail"] for item in desk["checks"] if item["status"] == "risk"]
+        if desk["counts"].get("blocked"):
+            msg = "Cannot read this PDF. Repair or unlock the file before evaluating."
+        elif risks:
+            msg = "Desk rejection warning. " + risks[0]
         if excess:
             msg = f"Estimated main text ({main_body} pages) exceeds the {limit}-page budget. {msg}"
         return {

@@ -6,6 +6,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -43,7 +44,7 @@ from p_accept.calibration import (
     predict_v41_fused_with_ci,
 )
 from p_accept.desk import inspect_submission
-from p_accept.desk_warning import CONTINUE, warning_markdown, warning_pdf
+from p_accept.desk_warning import NOTICE, TITLE, warning_markdown, warning_pdf
 from p_accept.revision_notes import markdown_notes
 from p_accept.dossier import (
     TechnicalDossier,
@@ -1369,6 +1370,29 @@ def _desk_preflight(args: argparse.Namespace) -> dict[str, Any]:
     return inspect_submission(Path(args.candidate), args.venue, args.year, paper_type=track, page_limit=budget)
 
 
+def _print_desk_risks(desk: dict[str, Any]) -> None:
+    """Keep the warning visible on stderr without coloring redirected logs or JSON."""
+    color = sys.stderr.isatty() and not os.getenv("NO_COLOR") and os.getenv("TERM") != "dumb"
+    lines = [f"{TITLE}. {NOTICE}"]
+    lines.extend(f"[risk] {item['detail']}" for item in desk["checks"] if item["status"] == "risk")
+    for line in lines:
+        print(f"\033[1;31m{line}\033[0m" if color else line, file=sys.stderr)
+
+
+def _confirm_desk_warning(args: argparse.Namespace) -> bool:
+    if getattr(args, "strict_desk", False):
+        return False
+    if not getattr(args, "interactive_wizard", False) and not (
+        sys.stdin and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
+    ):
+        return False
+    try:
+        answer = input("Continue anyway and evaluate this version? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
 def cmd_desk_check(args: argparse.Namespace) -> int:
     try:
         result = _desk_preflight(args)
@@ -1389,6 +1413,8 @@ def cmd_desk_check(args: argparse.Namespace) -> int:
             print(exc, file=sys.stderr)
             return 2
     print(data)
+    if result["counts"].get("risk") and sys.stderr.isatty():
+        _print_desk_risks(result)
     return 2 if result["counts"].get("blocked") else 0
 
 
@@ -1485,8 +1511,10 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     print(f"Local desk check ({desk['profile']}, {desk['paper_type']}) {desk['counts']}")
+    if desk["counts"].get("risk"):
+        _print_desk_risks(desk)
     for check in desk["checks"]:
-        if check["status"] in {"risk", "review", "blocked"}:
+        if check["status"] in {"review", "blocked"}:
             print(f"[{check['status']}] {check['detail']}")
     if desk["counts"].get("blocked"):
         progress.emit_stage("desk_check", "failed", "Cannot read the submission")
@@ -1507,14 +1535,15 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
             print(f"Cannot save desk warning: {exc}", file=sys.stderr)
             return 2
         print(f"Desk rejection warning saved to {warning}. No model tokens used.", file=sys.stderr)
-        print(CONTINUE, file=sys.stderr)
-        if not getattr(args, "interactive_wizard", False) or input(
-            "Ignore this warning and continue with the model review? [y/N] "
-        ).strip().lower() not in {"y", "yes"}:
+        print("Review paused before peer search. Fix the flagged issues or evaluate this version "
+              "with the warning in the report.", file=sys.stderr)
+        if not _confirm_desk_warning(args):
+            print("To continue later, rerun with --ignore-desk-warning and omit --strict-desk.", file=sys.stderr)
             progress.emit_stage("desk_check", "failed", "Paused for desk warning", meta={"warning_path": str(warning)})
             return 2
     if desk["counts"].get("risk"):
         desk["warning_acknowledged"] = True
+        print("Continuing with the submission warning recorded in the report.", file=sys.stderr)
     progress.emit_stage("desk_check", "completed", f"Submission checks {desk['counts']}")
     cand = _load_candidate(cand_path)
     ref_selection = getattr(args, "ref_selection", "topic_matched")
@@ -2387,7 +2416,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--paper-type", choices=["main", "long", "short", "other"], default="main",
                             help="Main research submission (ACL defaults to long), ACL short, or other for general checks")
     desk_mode = p_eval.add_mutually_exclusive_group()
-    desk_mode.add_argument("--strict-desk", action="store_true", help="Pause on high-risk findings (default)")
+    desk_mode.add_argument("--strict-desk", action="store_true", help="Stop on desk risks without asking whether to continue")
     desk_mode.add_argument("--ignore-desk-warning", action="store_true",
                            help="Continue this review after checking desk risks. Unreadable files still stop.")
     p_eval.add_argument("--candidate", required=True, help="Path to candidate PDF or Markdown")

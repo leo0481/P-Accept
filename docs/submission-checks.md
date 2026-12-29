@@ -14,9 +14,13 @@ Use `desk-check --out check.pdf` for a standalone card without model calls. The 
 
 ### When a review pauses
 
-A high-risk finding pauses `evaluate` before peer search and model calls. The app shows the reasons and offers a downloadable warning page. In the terminal, the command returns 2 and prints the path to a separate warning file. For example, `--out review.pdf` produces `review.desk-warning.pdf`. With `--no-pdf`, the warning is Markdown. Previous scored reports stay intact.
+Start a normal evaluation with **Start Blind Evaluation** or `p-accept evaluate`. A clear screen continues automatically. No separate pass page or confirmation is needed.
 
-Check the original submission. Fix any issues and run again. If the paper meets the requirements, choose **Continue anyway** or rerun the original command with `--ignore-desk-warning`. This applies to that request only. Remove the optional `--strict-desk` flag first, since it explicitly selects the default pause. The full report records the findings and the JSON records the acknowledgement. A risk is a warning about the submission, and the venue makes the decision.
+A high-risk finding pauses the run before peer search or model calls. The app and the one-page warning highlight the specific issues in red. Fix the draft and try again, or choose **Continue anyway** to assess the current version. The full report keeps the findings and records the choice for this run.
+
+An interactive terminal shows the reasons in red and asks whether to proceed. Type `yes` to continue. Enter leaves the run paused. For example, `--out review.pdf` saves the warning as `review.desk-warning.pdf`. With `--no-pdf` it saves Markdown. Existing scored reports stay intact.
+
+In scripts or with `--strict-desk`, a warning stops the command with exit code 2 without asking for input. After reviewing the warning, rerun the same command with `--ignore-desk-warning` and remove `--strict-desk`. Redirected output and terminals with `NO_COLOR` set use plain text.
 
 Review and manual items are advisory. An unreadable file must be repaired even if the author confirms the warning. The standalone `desk-check` command just lists findings, returning 0 even for risks and 2 for invalid or unreadable input.
 

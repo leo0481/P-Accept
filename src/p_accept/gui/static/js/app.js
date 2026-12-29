@@ -940,8 +940,8 @@ async function runPreflight(req = buildEvalRequest()) {
     const result = await api.preflightCheck(req);
     setDisconnected(false);
     state.preflight = result;
+    state.pageCheckResult = result.page_check;
     if (result.desk_warning_pdf || result.page_check?.will_reject) {
-      state.pageCheckResult = result.page_check;
       showToast(result.page_check.message, "error");
       return result;
     }
@@ -962,11 +962,11 @@ function confirmDeskWarning(pre) {
   const risks = desk.checks.filter(item => item.status === "risk");
   const bytes = Uint8Array.from(atob(pre.desk_warning_pdf), ch => ch.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-  const dialog = el("dialog", { class: "desk-warning", "aria-labelledby": "desk-warning-title" }, [
+  const dialog = el("dialog", { class: "desk-warning", "aria-labelledby": "desk-warning-title", "aria-describedby": "desk-reasons" }, [
     el("p", { class: "desk-target", text: [desk.venue, desk.year, desk.paper_type].filter(Boolean).join(" · ") }),
     el("h2", { id: "desk-warning-title", text: t("deskWarningTitle") }),
     el("p", { text: t("deskPaused") }),
-    el("ol", {}, risks.map(item => el("li", { text: item.detail }))),
+    el("ol", { id: "desk-reasons", class: "desk-risk" }, risks.map(item => el("li", { text: item.detail }))),
     el("p", { text: t("deskChoice") }),
     el("a", { href: url, download: "desk-warning.pdf", text: t("deskDownload") }),
     el("form", { method: "dialog" }, [
@@ -1558,7 +1558,7 @@ function buildManuscriptSection() {
   let pcBanner = null;
   if (state.pageCheckResult) {
     const pc = state.pageCheckResult;
-    const tone = pc.will_reject || pc.status === "error" ? "error" : (pc.status === "warn" ? "warn" : "ok");
+    const tone = pc.will_reject || pc.desk_check?.counts?.risk || pc.status === "error" ? "error" : (pc.status === "warn" ? "warn" : "ok");
     const detail = pc.limit && pc.main_body_pages != null ? ` (${t("mainBodyLabel")}: ${pc.main_body_pages} / ${t("limitLabel")}: ${pc.limit})` : "";
     pcBanner = el("div", {}, [
       el("div", { class: `banner ${tone}`, text: `${pc.message || pc.status}${detail}` }),
@@ -1992,7 +1992,7 @@ function buildLaunchSection() {
     const paused = state.preflight.desk_warning_pdf || state.preflight.page_check?.will_reject;
     const ok = !paused && state.preflight.compliant && !state.preflight.requires_weak_override;
     statusBanner = el("div", {
-      class: `banner ${ok ? "ok" : "warn"}`,
+      class: `banner ${paused ? "error" : ok ? "ok" : "warn"}`,
       text: paused ? state.preflight.page_check.message : ok ? t("preflightOk") : t("preflightWarn"),
     });
   }
@@ -2270,7 +2270,10 @@ function deskFindings(desk) {
   );
   return el("details", { class: "panel-section", open: Boolean(desk.counts.risk) }, [
     el("summary", { text: t("deskReview") + " · " + desk.paper_type }),
-    ...visible.map(check => el("p", { text: check.status + " · " + check.detail })),
+    ...visible.map(check => el("p", {
+      class: check.status === "risk" ? "desk-risk" : null,
+      text: check.status + " · " + check.detail,
+    })),
   ]);
 }
 

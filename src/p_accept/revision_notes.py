@@ -27,6 +27,11 @@ def sections(payload: dict[str, Any]):
         f"{counts.get('manual', 0)} author checks, {counts.get('pass', 0)} checks clear. "
         "Local indicators only. These checks do not change the acceptance estimate."
     ]
+    if desk.get("warning_acknowledged"):
+        yield "Desk rejection warning", [
+            "You chose to evaluate this version despite the submission risks below. "
+            "Check these issues before submitting."
+        ]
     for status, heading in [("blocked", "Unreadable"), ("risk", "Priority fixes"),
                             ("review", "Inspect the document"), ("manual", "Confirm before submission")]:
         items = [c["detail"] for c in desk["checks"] if c["status"] == status]
@@ -51,15 +56,16 @@ def append_pdf_notes(payload: dict[str, Any], path: Path) -> None:
     """Paginate separately to preserve the existing dashboard and six-axis profile."""
     import pymupdf
 
-    content = "".join(
-        f"<h3>{escape(label)}</h3><ul>" + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul>"
-        for label, lines in sections(payload)
-    )
+    content = ""
+    for label, lines in sections(payload):
+        highlight = ' class="risk"' if label in {"Desk rejection warning", "Priority fixes"} else ""
+        content += f"<h3{highlight}>{escape(label)}</h3><ul{highlight}>"
+        content += "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul>"
     if not content or not path.is_file():
         return
     css = """body {font-family:sans-serif;color:#243952;font-size:10pt;line-height:1.35}
     h3 {color:#086a6e;margin-bottom:4pt;page-break-after:avoid} ul {margin:3pt 0 10pt;padding-left:15pt}
-    li {margin:3pt 0}"""
+    li {margin:3pt 0} .risk {color:#8E2424;font-weight:bold}"""
     story = pymupdf.Story(html=content, user_css=css)
     memory = BytesIO()
     writer = pymupdf.DocumentWriter(memory)

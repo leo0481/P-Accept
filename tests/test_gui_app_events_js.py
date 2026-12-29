@@ -37,8 +37,14 @@ def _prepare_testable_app_module(tmp_path: Path) -> Path:
     lines = [ln for ln in lines if ln.strip() not in _BOOT_LINES]
     lines.append(
         "export { state, formatJobError, computeStagesProgressPct, "
-        "applyJobSnapshot, handleJobEvent, renderLive, confirmDeskWarning };"
+        "applyJobSnapshot, handleJobEvent, renderLive, confirmDeskWarning, handleStartClick };"
     )
+    lines.append("""
+export function mockEvaluationFlow(check, launch) {
+  runPreflight = check;
+  launchEvaluation = launch;
+}
+""")
     out = tmp_path / "app_under_test.mjs"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out
@@ -358,3 +364,28 @@ return {decisions, labels, remaining: document.body.children.length};
     assert result["labels"] == [["back", "continue"]] * 4
     assert result["decisions"] == [False, False, True, False]
     assert result["remaining"] == 0
+
+
+def test_start_continues_on_pass_and_binds_consent_to_one_request(tmp_path: Path) -> None:
+    result = _run_node_harness(tmp_path, """
+document.body = new MockNode("body");
+const calls = [];
+const choices = ["back", "continue", ""];
+MockNode.prototype.showModal = function() {
+  const reasons = this.children.find(node => node.tagName === "ol");
+  calls.push([reasons.className, reasons.children[0].textContent]);
+  this.returnValue = choices.shift();
+  this.onclose();
+};
+MockNode.prototype.addEventListener = function(type, action) { this["on" + type] = action; };
+MockNode.prototype.remove = function() { document.body.removeChild(this); };
+const pass = {page_check: {desk_check: {counts: {pass: 10}}}};
+const warning = {page_check: {desk_check: {venue: "ACL", year: 2027, paper_type: "long",
+  checks: [{status: "risk", detail: "Missing Limitations"}]}}, desk_warning_pdf: "JVBERg=="};
+const screens = [pass, warning, warning, warning, pass, {page_check:{will_reject:true}}];
+mod.mockEvaluationFlow(async () => screens.shift(), async req => calls.push(["start", !!req.ignore_desk_warning]));
+while (screens.length) await mod.handleStartClick();
+return calls;
+""")
+    risk = ["desk-risk", "Missing Limitations"]
+    assert result == [["start", False], risk, risk, ["start", True], risk, ["start", False]]

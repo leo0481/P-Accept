@@ -15,9 +15,11 @@ from p_accept import pdf_report
 
 TITLE = "Desk rejection warning"
 PAUSE = "Review paused before peer search. No model tokens used."
+NOTICE = "This paper may not meet the submission requirements."
 CONTINUE = (
-    "If you have checked the paper, choose Continue anyway. "
-    "For the CLI, add --ignore-desk-warning to the original command and omit --strict-desk."
+    "Fix the issues and try again, or choose Continue anyway to evaluate this version. "
+    "Continuing keeps the warning in your report. "
+    "In the terminal, answer yes or rerun with --ignore-desk-warning and omit --strict-desk."
 )
 LABELS = {
     "layout": "Review layout", "reference_format": "Citations",
@@ -39,7 +41,7 @@ def _card(desk: dict[str, Any]) -> dict[str, Any]:
         action = "Repair or unlock the file, then run the check again."
     elif risks:
         verdict, color = "Desk Reject", "crimson"
-        reason = f"{len(risks)} items need attention. Check the items marked Fix below."
+        reason = f"Check the {len(risks)} submission issues marked Fix below."
         if len(risks) == 1:
             reason = risks[0]["detail"].split(". Verify the heading")[0].rstrip(".") + "."
             if risks[0]["rule"] == "layout":
@@ -67,11 +69,13 @@ def _card(desk: dict[str, Any]) -> dict[str, Any]:
 
 def warning_markdown(desk: dict[str, Any]) -> str:
     card = _card(desk)
+    risks = [f'- <strong style="color:{card["color"]}">{escape(c["detail"])}</strong>'
+             for c in card["rows"] if c["status"] == "risk"]
     return "\n\n".join([
-        f"# {TITLE}", escape(card["venue"]), PAUSE,
+        f"# {TITLE}", escape(card["venue"]), PAUSE, f"**{NOTICE}**",
         "## Check before submitting",
-        "\n".join(f'- {escape(c["detail"])}' for c in card["rows"] if c["status"] == "risk"),
-        "## What to do next", "Fix the flagged issues and run the check again.", CONTINUE,
+        "\n".join(risks),
+        "## What to do next", CONTINUE,
     ]) + "\n"
 
 
@@ -97,12 +101,14 @@ def _html(card: dict[str, Any]) -> str:
     for item in card["rows"][:6]:
         name, status, detail = _row(item)
         color = {"Fix": ink["crimson"], "Clear": ink["green"]}.get(status, ink["ochre"])
-        rows.append(f'<tr><th>{escape(name)}</th><td style="color:{color}"><b>{status}</b></td><td>{escape(detail)}</td></tr>')
+        highlight = ' class="desk-risk"' if item["status"] == "risk" else ""
+        rows.append(f'<tr{highlight}><th>{escape(name)}</th><td style="color:{color}"><b>{status}</b></td><td>{escape(detail)}</td></tr>')
     if len(card["rows"]) > 6:
         rows.append('<tr><td colspan="3">See the full checklist for additional items to verify.</td></tr>')
     note = "This check covers the submission file. Only the venue can confirm eligibility or decide on acceptance."
     if card["risk"]:
-        note = "Review paused. Correct the flagged items and run the check again. Only the venue can decide whether to reject the submission."
+        note = f"{NOTICE} Review paused before peer search. Only the venue can decide whether to reject the paper."
+    risk_class = "desk-risk" if card["risk"] else ""
     action = escape(card["action"]).replace("Continue anyway", "<strong>Continue anyway</strong>")
     for flag in ("--ignore-desk-warning", "--strict-desk"):
         action = action.replace(flag, f"<code>{flag}</code>")
@@ -113,6 +119,7 @@ def _html(card: dict[str, Any]) -> str:
     .card-hero {{align-items:center}}
     .card-summary {{border:0; padding:0}}
     .card-divider {{min-height:64px}}
+    .desk-risk, .desk-risk th, .desk-risk td {{color:{ink["crimson"]};font-weight:600}}
     .verdict-display {{font-size:27pt}}
     table {{width:100%; border-collapse:collapse; font-size:10pt; line-height:1.4; margin-bottom:23px}}
     th,td {{text-align:left; vertical-align:top; padding:10px 8px 10px 0; border-bottom:1px solid {ink['rule_soft']}}}
@@ -126,7 +133,7 @@ def _html(card: dict[str, Any]) -> str:
         <div class="card-left"><div class="eyebrow">Screening result</div>
         <div class="verdict-display" style="color:{accent}">{card['verdict']}</div></div>
         <div class="card-divider"></div>
-        <div class="card-right"><div class="eyebrow">Reason</div>{escape(card['reason'])}</div>
+        <div class="card-right"><div class="eyebrow">Reason</div><span class="{risk_class}">{escape(card['reason'])}</span></div>
       </div>
       <p class="card-summary">{note}</p>
     </section>
@@ -141,19 +148,26 @@ def _html(card: dict[str, Any]) -> str:
 def _fallback(card: dict[str, Any]) -> bytes:
     """Use the same content and Letter geometry when Chrome cannot print."""
     title = TITLE if card["risk"] else "Submission check results"
-    items = "".join(f"<p><b>{escape(name)} &nbsp; / &nbsp; {status}</b><br>{escape(detail)}</p>"
-                    for name, status, detail in map(_row, card["rows"][:6]))
-    action = escape(card["action"]).replace(" For the CLI,", "<br>For the CLI,")
+    red = pdf_report.INK["crimson"]
+    items = ""
+    for name, status, detail in map(_row, card["rows"][:6]):
+        highlight = ' class="desk-risk"' if status == "Fix" else ""
+        items += f"<p{highlight}><b>{escape(name)} &nbsp; / &nbsp; {status}</b><br>{escape(detail)}</p>"
+    reason_class = "desk-risk" if card["risk"] else ""
+    note = f"{NOTICE} Review paused before peer search." if card["risk"] else ""
+    action = escape(card["action"]).replace(" In the terminal,", "<br>In the terminal,")
     html = f"""<div style="border-top:1px solid black;padding-top:8pt;font-size:10pt">
     P-ACCEPT &nbsp; / &nbsp; SUBMISSION CHECK &nbsp; &nbsp; {escape(card['venue'])} · {escape(card['track'])}</div>
     <h2>{title}</h2><div style="padding:14pt;background:{pdf_report.INK['tint']}">
     <b style="font-family:serif;font-size:25pt;color:{card['color']}">{card['verdict']}</b>
-    <p>{escape(card['reason'])}</p>Only the venue makes the final decision.</div>
+    <p class="{reason_class}">{escape(card['reason'])}</p>{note} Only the venue makes the final decision.</div>
     {items}<hr><h3>Next step</h3>{action}
     <p>No model tokens used</p>"""
     with pymupdf.open() as doc:
         page = doc.new_page(width=612, height=792)
-        page.insert_htmlbox((45, 35, 567, 755), html, css="body{font-family:sans-serif;font-size:11pt}h2{font-family:serif}")
+        css = "body{font-family:sans-serif;font-size:11pt}h2{font-family:serif}"
+        css += f".desk-risk{{color:{red};font-weight:bold}}"
+        page.insert_htmlbox((45, 35, 567, 755), html, css=css)
         doc.subset_fonts()
         return doc.tobytes(garbage=4, deflate=True)
 
