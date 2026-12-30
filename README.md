@@ -10,7 +10,7 @@
 
 **How P-Accept assesses novelty** · [English video (YouTube)](https://youtu.be/Ruo38LDmRMA) · [中文视频（哔哩哔哩）](https://www.bilibili.com/video/BV1URUBzfEJx/)
 
-[English](README.md) · [简体中文](README_CN.md) · [Quick start](#quick-start) · [Local GUI](#local-gui) · [Example report](examples/example_report_ICLR2025_Oral.pdf) · [Results](#how-reliable-is-it)
+[English](README.md) · [简体中文](README_CN.md) · [Quick start](#quick-start) · [Local GUI](#local-gui) · [Example report](examples/example_report_ICLR2025_Oral.pdf) · [Results](#how-reliable-is-it) · [v3.0 technical report](docs/P_Accept_Technical_Report.pdf)
 
 [![Version](https://img.shields.io/badge/version-v4.3-0f172a.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1d4ed8.svg)](pyproject.toml)
@@ -21,6 +21,16 @@
 <a href="https://trendshift.io/repositories/409813?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-409813" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/409813/daily?theme=dark" alt="mikutyan4%2FP-Accept | Trendshift" width="250" height="55"/></a>
 
 </div>
+
+## What's new in v4.3?
+
+- **Check the submission first.** A likely formatting or policy issue pauses evaluation before any model calls. Review the [one-page warning](examples/example_report_ACL2027_Desk_warning.pdf), fix the draft or continue. A pass proceeds automatically.
+- **Find closer comparisons.** ICLR 2026 and 2027 search uses abstract features and exact terms to compare the problem, method and evaluation setting. It lowers the rank of clear theory–method mismatches. Hybrid papers stay eligible. [See the search tests](docs/peer-search.md).
+- **Spend fewer tokens on verification.** Stage C keeps the challenge and evidence check (C1/C2) and removes the six pairwise verdicts (C3). The six-axis chart still includes veto resistance. Clarity scoring stays unchanged.
+
+**Did the matches improve?** In a check using manuscript structure, **13 of 46** theory papers had a likely empirical method among their first ten matches, down from **17**. In a separate test of 300 fresh ICLR 2027 queries, the top ten contained a cited paper in **97** cases, compared with **99** before the contribution adjustment and **78** with the old TF-IDF search. These tests use indirect measures of relevance.
+
+[ICLR 2027 blind test results for the original 23 and 52 new papers](#how-reliable-is-it)
 
 ## Quick start
 
@@ -96,6 +106,10 @@ You get a PDF review, a Markdown report and a JSON file. Use the six rankings to
 
 Kinetix ranked second for novelty but closer to fifth for experiments. The [review summary](figures/v41_overview.svg) suggests testing whether the agent can handle tasks unlike those it trained on.
 
+[![Kinetix v3.0 review card showing a 91.3% acceptance estimate and peer rankings.](figures/report_pdf_preview.png)](examples/example_report_ICLR2025_Oral.pdf)
+
+*Kinetix · ICLR 2025 · v3.0 example*   [Open the full PDF](examples/example_report_ICLR2025_Oral.pdf) · [中文 PDF](examples/example_report_ICLR2025_Oral_zh.pdf)
+
 | Example from v3.0 | Target | Estimated P(Accept) | Verdict |
 |---|---|---:|---|
 | [Kinetix · PDF](examples/example_report_ICLR2025_Oral.pdf) | ICLR | 91.3% | Strong Accept |
@@ -163,13 +177,12 @@ p-accept evaluate --candidate ./draft.pdf --refs-dir ./accepted_papers \
 The combined row counts the 23 replays and 52 new papers once each. We excluded the 23 calibration papers. Each text-only Save run used Stage 1, one shuffle and ten ICLR 2026 peers selected with the original matcher. [Methods and intervals](docs/iclr-2027-evaluation.md) · [Separate test of the new search](docs/peer-search.md)
 
 <details>
-<summary>Release history and earlier benchmarks</summary>
+<summary>Earlier releases (v4.2 and v4.1) and benchmarks</summary>
 
-- **v4.3** added [submission checks](docs/submission-checks.md) and [contribution-aware search](docs/peer-search.md). Verification keeps the challenge and evidence check (C1/C2) and drops the six pairwise verdicts (C3). Veto resistance remains on the chart. Clarity scoring is unchanged.
 - **v4.2** introduced the [local workbench](#local-gui) with peer previews, live progress and a side-by-side PDF viewer.
 - **v4.1** separated scientific value from the strength of the evidence. The [novelty simulation](figures/v41_novelty.svg) tested the scoring rule on synthetic profiles. [Code](experiments/cv_v41_validation.py) · [Data](results/v41/v41_cv_summary.json)
 
-Earlier studies · [Benchmarks](figures/v41_benchmarks.svg) · [ICLR 2025 outcomes](figures/v41_outcomes.svg) · [Model agreement](figures/v41_agreement.svg) · [Historical results](RESULTS.md) · [Mathematical details](PROOF.md) · [v3.0 technical report](docs/P_Accept_Technical_Report.pdf)
+Earlier studies · [Benchmarks](figures/v41_benchmarks.svg) · [ICLR 2025 outcomes](figures/v41_outcomes.svg) · [Model agreement](figures/v41_agreement.svg) · [Historical results](RESULTS.md) · [Mathematical details](PROOF.md)
 
 </details>
 

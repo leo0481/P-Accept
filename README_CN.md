@@ -10,7 +10,7 @@
 
 **如何判断创新性** · [中文视频（哔哩哔哩）](https://www.bilibili.com/video/BV1URUBzfEJx/) · [English video (YouTube)](https://youtu.be/Ruo38LDmRMA)
 
-[English](README.md) · [简体中文](README_CN.md) · [快速上手](#快速上手) · [本地 GUI](#本地工作台) · [中文报告示例](examples/example_report_ICLR2025_Oral_zh.pdf) · [实验结果](#结果有多可靠)
+[English](README.md) · [简体中文](README_CN.md) · [快速上手](#快速上手) · [本地 GUI](#本地工作台) · [中文报告示例](examples/example_report_ICLR2025_Oral_zh.pdf) · [实验结果](#结果有多可靠) · [v3.0 技术报告](docs/P_Accept_Technical_Report.pdf)
 
 [![版本](https://img.shields.io/badge/version-v4.3-0f172a.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1d4ed8.svg)](pyproject.toml)
@@ -21,6 +21,16 @@
 <a href="https://trendshift.io/repositories/409813?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-409813" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/409813/daily?theme=dark" alt="mikutyan4%2FP-Accept | Trendshift" width="250" height="55"/></a>
 
 </div>
+
+## v4.3 更新
+
+- **先检查投稿要求。** 如果发现可能导致直接拒稿的问题，系统会在调用模型前暂停。查看[单页警告](examples/example_report_ACL2027_Desk_warning.pdf)后，你可以返回修改，也可以继续评估。通过检查后自动继续。
+- **匹配更相关的工作。** 检索 ICLR 2026 和 2027 论文时，系统结合关键词和摘要特征，分别比较研究问题、方法和实验条件。明确的理论与实证方法错配会降权，兼具两类贡献的论文仍可参与比较。[查看检索实验](docs/peer-search.md)。
+- **减少核查开销。** 阶段 C 保留质疑与证据核查（C1/C2），去掉六次两两裁决（C3）。六维图仍包含否决抵抗力，清晰度评分保持不变。
+
+**匹配效果如何？** 按正文结构识别的 46 篇理论论文中，前十条结果里出现疑似实证方法论文的稿件从 **17 篇降至 13 篇**。另用 300 篇新的 ICLR 2027 稿件测试，前十条结果命中至少一篇参考文献的有 **97 篇**，加入贡献类型判断前为 **99 篇**，旧版 TF-IDF 检索为 **78 篇**。这两项测试都只能间接反映相关性。
+
+[ICLR 2027 盲测结果（原有 23 篇和新增 52 篇）](#结果有多可靠)
 
 ## 快速上手
 
@@ -96,6 +106,10 @@ p-accept figures --candidate ./draft.pdf --lang zh --html
 
 Kinetix 在创新性上排第 2，实验排名则接近第 5。[评审速览](figures/v41_overview_zh.svg)指出，模型在熟悉的任务上表现不错，但面对结构不同的新任务，还能做得一样好吗？
 
+[![Kinetix 的 v3.0 中文评审报告首页，估计录用概率为 91.3%，含各维度排名。](figures/report_pdf_preview_zh.png)](examples/example_report_ICLR2025_Oral_zh.pdf)
+
+*Kinetix · ICLR 2025 · v3.0 报告示例*　[查看完整中文 PDF](examples/example_report_ICLR2025_Oral_zh.pdf) · [英文 PDF](examples/example_report_ICLR2025_Oral.pdf)
+
 | v3.0 报告示例 | 目标会议 | 估计录用概率 | 评估结论 |
 |---|---|---:|---|
 | [Kinetix · 中文 PDF](examples/example_report_ICLR2025_Oral_zh.pdf) | ICLR | 91.3% | Strong Accept |
@@ -163,13 +177,12 @@ p-accept evaluate --candidate ./draft.pdf --refs-dir ./accepted_papers \
 合计只计入重算的 23 篇和新增的 52 篇。校准用的另 23 篇不计入测试。沿用原来的 ICLR 2026 参照论文选择方法，每篇与 10 篇论文对比，使用 Save 模式、纯文本、第一阶段、一次打乱顺序。[测试方法与区间](docs/iclr-2027-evaluation.md) · [新版检索的独立测试](docs/peer-search.md)
 
 <details>
-<summary>版本记录与早期实验</summary>
+<summary>早期版本（v4.2、v4.1）与实验结果</summary>
 
-- **v4.3** 新增[投稿检查](docs/submission-checks.md)，按[贡献类型优化匹配](docs/peer-search.md)。保留质疑与证据核查（C1/C2），取消六次两两裁决（C3）。六维图仍包含否决抵抗力，清晰度评分保持不变。
 - **v4.2** 推出[本地工作台](#本地工作台)，支持预览参照论文、查看实时进度和分屏阅读 PDF。
 - **v4.1** 分开评估科学价值与证据强度。[创新性模拟实验](figures/v41_novelty_zh.svg)使用合成评分检验计分规则。[代码](experiments/cv_v41_validation.py) · [数据](results/v41/v41_cv_summary.json)
 
-早期实验 · [基准测试](figures/v41_benchmarks_zh.svg) · [ICLR 2025 结果](figures/v41_outcomes_zh.svg) · [模型间一致性](figures/v41_agreement_zh.svg) · [历史实验结果](RESULTS.md) · [数学原理](PROOF.md) · [v3.0 技术报告](docs/P_Accept_Technical_Report.pdf)
+早期实验 · [基准测试](figures/v41_benchmarks_zh.svg) · [ICLR 2025 结果](figures/v41_outcomes_zh.svg) · [模型间一致性](figures/v41_agreement_zh.svg) · [历史实验结果](RESULTS.md) · [数学原理](PROOF.md)
 
 </details>
 
