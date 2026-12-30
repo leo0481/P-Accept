@@ -171,7 +171,7 @@ Return ONLY a valid JSON object containing ALL {n_papers} IDs exactly once:
 RANKING_V41_OVERALL_SUFFIX = """INDEPENDENT SINGLE-ASPECT EVALUATION — OVERALL MERIT (SCORELESS COMPARATIVE RANKING):
 Compare ALL {n_papers} peers directly head-to-head and rank STRICTLY from BEST to WORST on `overall` acceptance priority:
 - {rubric}
-- Respect each peer's soft routing hypotheses (overridable_with_evidence=true), physical V/H channel facts (treat unobservable truncation strictly as neutral uncertainty), localized_caveat vs thesis_fatal severity separation, and Anti-Clarity-Tax.
+- Respect each peer's soft routing hypotheses (overridable_with_evidence=true), physical V/H channel facts (treat unobservable truncation strictly as neutral uncertainty), localized_caveat vs core_gap vs thesis_fatal severity separation, and Anti-Clarity-Tax.
 - STRICTLY NO NUMERIC SCORES OR RATINGS: compare and order peers directly using ONLY `"ranking"` and `"brief_rationales"`.
 
 Return ONLY a valid JSON object with these exact keys:
@@ -740,27 +740,29 @@ def _v41_stage_b_rubric_text(dim: str) -> tuple[str, str]:
             "`novelty` (Human-Guided Multi-Angle Innovation Ruler | Assuming H=1): Rank FIRST by Gate 1 "
             "(exogenous problem necessity advancing capability, representation, learning dynamics, control, generalization, or foundational theory vs. closed artificial micro-puzzles or static post-hoc archive bookkeeping), "
             "then Gate 2 (new problem/scenario, causal paradigm shift & structural coupling with Anti-Decomposition Bias and Minimal Canonical Protection, pre-paper surprise without hindsight, cross-subfield synthesis, and net leverage over strongest same-constraint B*). "
-            "Credit genuine capability-unlocking proofs of concept despite initial cost; discount gains over mismatched foils, mild gains bought at disproportionate cost inside familiar paradigms, core gains reversing under unrestricted standard execution (absent external hard constraints), and non-`pure_theory` decoupled pairings of an isolated worst-case bound on a known flaw with an independent heuristic.",
+            "Credit genuine capability-unlocking proofs of concept despite initial cost; discount gains over mismatched foils, mild gains bought at disproportionate cost inside familiar paradigms, core gains reversing under unrestricted standard execution (absent external hard constraints), and non-`pure_theory` decoupled pairings of an isolated worst-case bound on a known flaw with an independent heuristic. "
+            "Strip rebranding/wrappers for operational leverage. Cohort is primarily accepted papers; treat all identically.",
         )
     if dim == "methodology":
         return (
             "METHODOLOGY (DESIGN RIGOR)",
             "`methodology`: Rank strictly by design-time & formal soundness: (1) logical/proof closure, (2) exogenous assumption realism vs. bespoke closed-world rules, "
-            "(3) cost-tolerance & return proportionality (added burden's locus—compute, runtime, resources, complexity, human effort—vs. target regime tolerance; exempt non-real-time/one-off/high-assurance regimes and early capability-unlocking proofs of concept, and never cascade heavy_compute single-backbone scope limits), "
+            "(3) cost-tolerance & return proportionality (added burden's locus—compute, runtime, resources, complexity, human effort—vs. target regime tolerance; exempt non-real-time/one-off/high-assurance regimes and early capability-unlocking proofs of concept, and never cascade earned heavy_compute single-backbone scope limits; zero exemption for lightweight wrappers), "
             "(4) causal mechanism parsimony (zero kitchen-sink bloat; concise mechanisms never penalized), and (5) hard-invariant & failure-boundary handling.",
         )
     if dim == "experiments":
         return (
             "EXPERIMENTS (VALIDATION RIGOR AND SCALE)",
             "`experiments`: Assess rigor and experimental scale separately before ranking. Apply Main-Experiment Scoping "
-            "(`pure_theory` by proof closure, lower bounds, & extremal constructions; `heavy_compute` 1-seed/Single-Locus fairness; auxiliary cross-arch sweeps exempt from multi-seed/full-baseline deductions). "
+            "(`pure_theory` by proof closure, lower bounds, & extremal constructions; earned `heavy_compute` 1-seed/Single-Locus fairness; auxiliary cross-arch sweeps exempt from multi-seed/full-baseline deductions). "
             "For empirical claims, compare the scale actually tested with the scope claimed and with peers testing similar claims under similar constraints. "
             "Use relevant units such as independent datasets, environments, queries, training volume and model sizes. "
             "Distinguish independent coverage from repeated splits or seeds, proposed systems from baselines, and measured deployments from simulations. "
             "Rank materially under-tested generalization or scaling claims below comparably rigorous, well-covered claims even with extensive ablations. "
             "Never reward raw size alone or penalize compact designs, appropriately scoped proofs of concept, or unknown counts. "
             "Reward primary-metric wins over direct same-constraint external rivals, causal `w/o` ablations, realistic cost reporting, Core-Claim Closure (checking whether locally accurate results actually cover the headline claim's asserted bottleneck and causal chain rather than a decoupled surrogate slice, without penalizing dataset count or scale on `pure_theory`, `Minimal Canonical`, or `heavy_compute` single-locus setups), and frontier stress-testing (Honest-Boundary Protection) "
-            "over omitted cited rivals, internal-variant padding, mismatched-constraint foils, relaxed win constraints, core gains reversing under unrestricted standard execution (absent external hard constraints), disproportionate overhead for mild gains, passive archive counting, or tiny sandboxes—while exempting diagnostic controls, novel settings with stated limits, non-real-time/one-off/high-assurance regimes, and early capability-unlocking proofs of concept.",
+            "over omitted cited rivals, internal-variant padding, mismatched-constraint foils, relaxed win constraints, core gains reversing under unrestricted standard execution (absent external hard constraints), disproportionate overhead for mild gains, passive archive counting, or tiny sandboxes—while exempting diagnostic controls, novel settings with stated limits, non-real-time/one-off/high-assurance regimes, and early capability-unlocking proofs of concept. "
+            "Paradigm rival: Theory=bound; Diag/Mech=confounder & counterfactual; Bench=construct/shortcuts/noise; Method=matched-budget simplest rival. Controlled probes suffice for scoped diag/mech claims; discount overclaimed probes.",
         )
     if dim == "clarity":
         return (
@@ -773,13 +775,13 @@ def _v41_stage_b_rubric_text(dim: str) -> tuple[str, str]:
             "VETO RESISTANCE (KILL-SWITCH AUDIT)",
             "`veto_resistance`: Reserve bottom ranks EXCLUSIVELY for verified `contradicted` `thesis_fatal` disqualifiers (refuted core proof defeating method, data leakage, main-regime collapse to trivial baseline, irreconcilable numerical contradiction) "
             "or moot self-manufactured closed premises vanishing under relaxation; apply proportional discounts when headline claims rely on mismatched-constraint cages, relaxed win constraints after losing on primary metrics, core gains reversing under unrestricted standard execution (absent external hard constraints), or disproportionate overhead masked by optimistic-only reporting. "
-            "NEVER penalize valid diagnostic controls, novel-setting baselines with stated limits, non-real-time/one-off/high-assurance regimes, early capability-unlocking proofs of concept, missing secondary ablations (`localized_caveat`), candid outer Q4 stress boundaries, or `[UNOBSERVABLE]` truncation below serious frontier work.",
+            "NEVER penalize valid diagnostic controls, novel-setting baselines with stated limits, non-real-time/one-off/high-assurance regimes, early capability-unlocking proofs of concept, missing secondary ablations (`localized_caveat`), candid outer Q4 stress boundaries, sporadic `[UNREADABLE_GLYPH]`/harmless rounding, or `[UNOBSERVABLE]` truncation below serious frontier work. Apply proportional discounts for `core_gap` threats without bottom-tier fatal demotions.",
         )
     if dim == "overall":
         return (
             "OVERALL",
-            "`overall` (Expected Scientific Contribution E[H * DeltaV] — Consequence-First Ceiling): Enforce priority order `novelty > methodology > experiments > clarity > veto_resistance`. "
-            "Novelty (exogenous consequence + conceptual depth + pre-paper surprise) sets the contribution ceiling; methodology and experiments (including direct same-constraint baseline wins, scenario-matched cost-to-return, non-reversal under unrestricted execution, and Core-Claim Closure—zero fabrication never equals high realized credibility when evidence covers only a decoupled surrogate slice—honoring diagnostic/novel/non-real-time/PoC/Minimal-Canonical/pure_theory exemptions) determine how much of that ceiling is credibly realized. "
+            "`overall` (Expected Scientific Contribution E[H * DeltaV] — Consequence-First Ceiling): Group `novelty` > `methodology` & `experiments` > `clarity` & `veto_resistance` on credible surviving contribution (cohort is primarily accepted papers; treat all identically). "
+            "Novelty sets the contribution ceiling only when central claims are credibly substantiated; unsubstantiated `novelty` with a `core_gap` must not beat a closed focused paper. Methodology and experiments (including direct same-constraint baseline wins, scenario-matched cost-to-return, non-reversal under unrestricted execution, and Core-Claim Closure—zero fabrication never equals high realized credibility when evidence covers only a decoupled surrogate slice—honoring diagnostic/novel/non-real-time/PoC/Minimal-Canonical/pure_theory exemptions) determine how much of that ceiling is credibly realized. "
             "NEVER sort by zero flaws first—an error-free closed micro-puzzle MUST lose to substantive breakthroughs carrying localized caveats.",
         )
     return (
@@ -2413,7 +2415,7 @@ def run_direct_pairwise_verification(
             if v41_c1_c2_candidate_only:
                 return pk, "", list(def_parsed["resolutions"])
 
-            _imp_prio = {"thesis_fatal": 0, "undetermined": 1, "localized_caveat": 2, "none": 3}
+            _imp_prio = {"thesis_fatal": 0, "core_gap": 1, "undetermined": 2, "localized_caveat": 3, "none": 4}
             _st_prio = {"contradicted": 0, "unsupported": 1, "scope_limited": 2, "unobservable": 3, "supported": 4, "not_applicable": 5}
             sorted_res = sorted(
                 def_parsed["resolutions"],
