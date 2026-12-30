@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -83,6 +84,33 @@ _WRAPPED_URL_RE = re.compile(
     r"(?i)https?:\s*\n\s*//\S+|"
     r"(?:https?://|www\.|(?:github|gitlab|huggingface)\.(?:com|co)/|[\w.-]+\.github\.io)\S*[/-][^\S\n]*\n[^\S\n]*\S+"
 )
+# Non-whitespace control chars (excluding \x00 stripped separately), BMP/supp. PUA, and U+FFFD.
+_DAMAGED_GLYPH_RE = re.compile(
+    r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd\U000f0000-\U000ffffd\U00100000-\U0010fffd]+"
+)
+# Normalize typographic ligatures, non-breaking spaces, and full-width ASCII without
+# running NFKC (which corrupts math like x²->x2, ℝⁿ->Rn, ½->1⁄2, and x₁->x1).
+_PDF_COMPAT_TRANSLATION = str.maketrans(
+    {
+        "\ufb00": "ff",
+        "\ufb01": "fi",
+        "\ufb02": "fl",
+        "\ufb03": "ffi",
+        "\ufb04": "ffl",
+        "\ufb05": "st",
+        "\ufb06": "st",
+        "\u00a0": " ",
+        "\u2007": " ",
+        "\u202f": " ",
+        "\u3000": " ",
+        **{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)},
+    }
+)
+
+
+def _normalize_pdf_compat(text: str) -> str:
+    """Apply NFC plus targeted ligature/full-width normalization while preserving math notation."""
+    return unicodedata.normalize("NFC", text).translate(_PDF_COMPAT_TRANSLATION)
 _BARE_YEAR_LINE_RE = re.compile(r"^\s*(?:19|20)\d{2}\.?\s*$")
 
 # Patterns stripped during sanitization
@@ -849,6 +877,9 @@ def _sanitize_text_block(
     title_to_scrub: str | None = None,
 ) -> str:
     """Apply aggressive multi-pass sanitization to remove all identifying/venue/award cues."""
+    # Preserve math notation while normalizing ligatures and full-width letters before redaction.
+    text = _normalize_pdf_compat(text)
+
     # Pass 1: Protect technical standards before stripping publisher acronyms
     text = re.sub(r"(?i)\bIEEE\s*[- ]?\s*754\b", "FP-754", text)
     text = re.sub(r"(?i)\bIEEE\s*[- ]?\s*802\.\d+[a-z]*\b", "STD-802", text)
@@ -910,7 +941,7 @@ def _sanitize_text_block(
     if known_authors:
         # Sort longest first so full names are scrubbed cleanly
         uniq_authors = sorted(
-            {a.strip() for a in known_authors if a and len(a.strip()) >= 5},
+            {_normalize_pdf_compat(a).strip() for a in known_authors if a and len(a.strip()) >= 5},
             key=len,
             reverse=True,
         )
@@ -921,13 +952,14 @@ def _sanitize_text_block(
 
     # Pass 5: Optionally scrub exact verbatim paper title if requested (prevents title-lookup memorization)
     if title_to_scrub and len(title_to_scrub.strip()) >= 15:
-        t_clean = re.sub(r"\s+", " ", title_to_scrub.strip())
+        t_clean = re.sub(r"\s+", " ", _normalize_pdf_compat(title_to_scrub).strip())
         # Scrub full title and subtitle if long enough
         t_pat = re.compile(re.escape(t_clean).replace(r"\ ", r"\s+"), flags=re.IGNORECASE)
         text = t_pat.sub("[MANUSCRIPT_TITLE]", text)
 
-    # Pass 6: Strip control/null characters and normalize excessive whitespace
+    # Pass 6: Flag unreadable PDF glyph runs without guessing math, strip null bytes, normalize whitespace
     text = text.replace("\x00", "")
+    text = _DAMAGED_GLYPH_RE.sub("[UNREADABLE_GLYPH]", text)
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
@@ -944,27 +976,28 @@ def audit_blinding(
     Returns:
         (passed: bool, findings: list[str])
     """
+    norm_text = _normalize_pdf_compat(blind_text)
     findings: list[str] = []
     for name, pat in AUDIT_PATTERNS.items():
-        m = pat.search(blind_text)
+        m = pat.search(norm_text)
         if m:
-            snippet = blind_text[max(0, m.start() - 25) : min(len(blind_text), m.end() + 25)]
+            snippet = norm_text[max(0, m.start() - 25) : min(len(norm_text), m.end() + 25)]
             findings.append(f"{name}: matched {m.group(0)!r} in {snippet!r}")
 
     if known_authors:
         for author in known_authors:
-            author = author.strip()
+            author = _normalize_pdf_compat(author).strip()
             if len(author) >= 6:
                 pat = _author_pattern(author)
                 if pat is not None:
-                    m = pat.search(blind_text)
+                    m = pat.search(norm_text)
                     if m:
                         findings.append(f"author_leak: matched {m.group(0)!r}")
 
     if forbidden_title and len(forbidden_title.strip()) >= 15:
-        t_clean = re.sub(r"\s+", " ", forbidden_title.strip())
+        t_clean = re.sub(r"\s+", " ", _normalize_pdf_compat(forbidden_title).strip())
         t_pat = re.compile(re.escape(t_clean).replace(r"\ ", r"\s+"), flags=re.IGNORECASE)
-        if t_pat.search(blind_text):
+        if t_pat.search(norm_text):
             findings.append(f"title_leak: verbatim title found ({t_clean[:50]!r})")
 
     return (len(findings) == 0), findings

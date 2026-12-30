@@ -596,3 +596,37 @@ def test_acm_isbn_long_line_and_wrapped_newline_are_sanitized(isbn_snippet: str)
     assert passed, f"Unexpected audit findings: {findings}"
     assert "979-8-4007-1234-5" not in bp.blind_text
     assert "Throughput improves." in bp.blind_text
+
+
+def test_symmetric_pdf_compat_math_preservation_and_damaged_glyph_hygiene() -> None:
+    """Ligatures/full-width chars normalize symmetrically without corrupting math or bypassing title blinding."""
+    dirty_text = (
+        "Abstract\nWe study efﬁcient ﬂow with ＩＣＬＲ 2025 bounds.\n\n"
+        "1 Introduction\nTitle echo: The Efﬁcient Learning Algorithm.\n"
+        "Equations: x², O(n²), 10⁻⁴, ℝⁿ, ½, x₁, θ ≤ γ, x ∈ ℝ, p(x) ∥ pθ(x), "
+        "E\x01\x02log pθ\x03 − \ufffd\ufffd + \ue001\uf025\U000f0001.\n"
+        "Tab\tand newline preserved."
+    )
+    title = "The Efﬁcient Learning Algorithm"
+    cand = RawPaper(paper_id="C", title=title, raw_text=dirty_text)
+    ref = RawPaper(paper_id="R", title=title, raw_text=dirty_text)
+    bp_c = blind_paper(cand, "Paper_01", strict=True)
+    bp_r = blind_paper(ref, "Paper_01", strict=True)
+    assert bp_c.blind_text == bp_r.blind_text
+    assert bp_c.audit_passed and bp_r.audit_passed
+    # Compatibility ligatures normalized, full-width venue redacted, and ligature title scrubbed
+    assert "efficient flow" in bp_c.blind_text
+    assert "ICLR" not in bp_c.blind_text and "ＩＣＬＲ" not in bp_c.blind_text
+    assert "The Efficient Learning Algorithm" not in bp_c.blind_text
+    assert "The Efﬁcient Learning Algorithm" not in bp_c.blind_text
+    assert "[MANUSCRIPT_TITLE]" in bp_c.blind_text
+    # Direct audit_blinding catches unredacted ligature/normalized title mismatches
+    leaked_ok, leaked_findings = audit_blinding("The Efficient Learning Algorithm", forbidden_title=title)
+    assert not leaked_ok and any("title_leak" in f for f in leaked_findings)
+    # Valid math notation preserved verbatim
+    for token in ("x²", "O(n²)", "10⁻⁴", "ℝⁿ", "½", "x₁", "θ ≤ γ", "x ∈ ℝ", "p(x) ∥ pθ(x)"):
+        assert token in bp_c.blind_text, f"Math token corrupted: {token!r}"
+    assert "Tab\tand newline preserved." in bp_c.blind_text
+    assert bp_c.blind_text.count("[UNREADABLE_GLYPH]") == 4
+    for bad in ("\x01", "\x02", "\x03", "\ufffd", "\ue001", "\uf025", "\U000f0001"):
+        assert bad not in bp_c.blind_text
