@@ -613,7 +613,9 @@ def test_v41_value_channel_completeness_impact_and_dossier_isolation() -> None:
     assert "Simple 1-line threshold" in v_txt
     assert "Frozen binary small subset" in v_txt
     assert "Natural-Regime Relaxation Behavior (P2b)" in v_txt
-    assert "Evaluated only on frozen small binary benchmarks." in v_txt
+    # Verification-dependent hype_and_scope_alignment.supported_scope stays out of V | H=1
+    assert "Evaluated only on frozen small binary benchmarks." not in v_txt
+    assert "Evaluated only on frozen small binary benchmarks." in dos.render_for_comparison("Paper_01", aspect="experiments")
     assert "Secondary cross-architecture transfer" not in v_txt
 
     brief = dos.render_v41_stage_c_brief(stage_c_truncated=True)
@@ -928,10 +930,10 @@ def test_v41_severity_invariant_dedup_and_defender_reconciliation() -> None:
         {"claim_id": "C1", "status": "scope_limited", "impact": "thesis_fatal", "causal_path": "Subset", "detail": "Tested on subset.", "source_spans": ["Sec 5"]},
     ]
     dos = v41_to_dossier(validate_v41_stage_a_payload(p))
-    # Unsupported/scope_limited + thesis_fatal clamp to localized_caveat -> minor, never fatal
-    assert dos["fatal_flaw_severity"] == "minor"
+    # Unsupported/scope_limited + thesis_fatal clamp monotonically to core_gap -> major, never fatal
+    assert dos["fatal_flaw_severity"] == "major"
     for g in dos["technical_validity_audit"]["evidence_gaps"]:
-        assert g["impact"] == "localized_caveat"
+        assert g["impact"] == "core_gap"
 
     # Undetermined contradiction caps at major (not fatal), and duplicate undetermined unsupported stays minor
     p_dup = _sample_v41_stage_a_payload()
@@ -965,17 +967,17 @@ def test_v41_severity_invariant_dedup_and_defender_reconciliation() -> None:
             ]
         }
     )
-    assert def_payload["resolutions"][0]["impact"] == "localized_caveat"
+    assert def_payload["resolutions"][0]["impact"] == "core_gap"
 
     # Candidate isolation: peer fatal never contaminates candidate; candidate verified contradiction escalates without mutating Stage A dict
     base_sev = dos["fatal_flaw_severity"]
     anchor_only = {"ANCHOR_1": [{"charge_id": "Q1", "verification_status": "contradicted", "impact": "thesis_fatal", "evidence_span": "Sec 2", "affected_claims": ["C1"], "resolution_note": "Broken anchor."}]}
     sev_iso, _ = reconcile_v41_fatal_flaw_severity(dos, anchor_only, paper_key="CAND")
-    assert sev_iso == base_sev == "minor"
+    assert sev_iso == base_sev == "major"
     cand_fatal = {"CAND": [{"charge_id": "Q2", "verification_status": "contradicted", "impact": "thesis_fatal", "evidence_span": "Sec 3", "affected_claims": ["C1"], "resolution_note": "Leaked labels."}]}
     sev_up, reason_up = reconcile_v41_fatal_flaw_severity(dos, cand_fatal, paper_key="CAND")
     assert sev_up == "fatal" and "Leaked labels" in reason_up
-    assert dos["fatal_flaw_severity"] == "minor"
+    assert dos["fatal_flaw_severity"] == "major"
 
 
 def test_v41_physical_aspect_isolation_and_balanced_selection(tmp_path: Path) -> None:
@@ -1026,9 +1028,12 @@ def test_v41_physical_aspect_isolation_and_balanced_selection(tmp_path: Path) ->
     # strong_prior must not be truncated behind 12 naive_one_line entries
     assert "StrongSOTA" in views["novelty"]
     assert "Human Multi-Angle Novelty Lenses" in views["novelty"]
-    # experiments must strip Pareto delta spin while keeping match constraints and supported P3
-    assert "+990%_0" not in views["experiments"]
+    # experiments restores factual claim statements and P1 outcomes without novelty/consensus spin
+    assert "+990%_0" in views["experiments"]
+    assert "10 -> 99" in views["experiments"]
+    assert "ISO reduces memory traffic by 2.4x" in views["experiments"]
     assert "Prior Baseline Consensus:" not in views["experiments"]
+    assert "Human Multi-Angle Novelty Lenses" not in views["experiments"]
     assert "CoreSupportedGate" in views["experiments"]
     assert [dim for dim, text in views.items() if "17 independent workloads" in text] == ["experiments"]
     # clarity renders clarity specs without headline delta hype
@@ -2269,3 +2274,206 @@ def test_v41_stage_c1_c2_propagate_non_value_error_without_retry(tmp_path: Path,
         assert calls == {"pros": 1, "def": 0}
     else:
         assert calls == {"pros": 1, "def": 1}
+
+
+def test_v41_material_gap_prioritization_and_core_gap_semantics() -> None:
+    """Impact-first gap selection caps minor contradicted slips and enables core_gap -> major."""
+    from p_accept.dossier import _select_v41_material_gaps
+    from p_accept.rubric import validate_v41_defender_payload, validate_v41_stage_a_payload, v41_to_dossier
+
+    assert _select_v41_material_gaps([]) == []
+    assert _select_v41_material_gaps([{"claim_id": "C1", "status": "unsupported"}], max_items=0) == []
+
+    claims = [{"id": "C1", "central": True}, {"id": "C2", "central": False}]
+    gaps = [
+        {"claim_id": "C2", "status": "contradicted", "impact": "localized_caveat", "detail": f"Minor rounding slip {i}.", "causal_path": "Typo"}
+        for i in range(6)
+    ] + [
+        {"claim_id": "C2", "status": "unsupported", "impact": "core_gap", "detail": "Missing matched-budget direct rival.", "causal_path": "P1"},
+        {"claim_id": "C2", "status": "unsupported", "impact": "core_gap", "detail": "Missing matched-budget direct rival.", "causal_path": "P1"},
+        {"claim_id": "C1", "status": "scope_limited", "impact": "localized_caveat", "detail": "Central claim single-domain only.", "causal_path": "Scope"},
+        {"claim_id": "C2", "status": "scope_limited", "impact": "localized_caveat", "detail": "Secondary domain omitted.", "causal_path": "Scope"},
+        {"claim_id": "C2", "status": "unobservable", "impact": "none", "detail": "Appendix truncated.", "causal_path": "Trunc"},
+        {"claim_id": "C2", "status": "contradicted", "impact": "thesis_fatal", "detail": "Train/test leakage confirmed.", "causal_path": "Leak"},
+    ]
+    picked = _select_v41_material_gaps(gaps, claims=claims, max_items=8, max_minor_contradicted=2)
+    details = [g["detail"] for g in picked]
+    assert len(picked) <= 8
+    assert details[0] == "Train/test leakage confirmed."
+    assert details[1] == "Missing matched-budget direct rival."
+    assert details[2] == "Central claim single-domain only."
+    assert details.count("Missing matched-budget direct rival.") == 1
+    minor_contra = [g for g in picked if g["status"] == "contradicted" and g["impact"] == "localized_caveat"]
+    assert len(minor_contra) == 2
+    assert "Secondary domain omitted." in details
+
+    # core_gap maps to 'major' across contradicted, unsupported, and scope_limited; unobservable stays 'none'
+    for st in ("contradicted", "unsupported", "scope_limited"):
+        payload = _sample_v41_stage_a_payload(tag="CG")
+        payload["claims"][0]["central"] = True
+        payload["technical_validity_audit"]["evidence_gaps"] = [
+            {"claim_id": "C1", "status": "contradicted", "impact": "localized_caveat", "causal_path": "Typo", "detail": "Tiny rounding typo.", "source_spans": ["Table 1"]},
+            {"claim_id": "C1", "status": st, "impact": "core_gap", "causal_path": "Rival", "detail": f"Core {st} gap.", "source_spans": ["Sec 4"]},
+        ]
+        validated = validate_v41_stage_a_payload(payload)
+        assert validated["claims"][0]["central"] is True
+        dos = v41_to_dossier(validated)
+        assert dos["fatal_flaw_severity"] == "major"
+        assert "core_gap" in dos["key_weaknesses_and_gaps"][0]
+
+    # Legacy payloads omitting 'central' do not inject it; invalid non-bool fails validation
+    legacy = _sample_v41_stage_a_payload(tag="LEG")
+    assert "central" not in validate_v41_stage_a_payload(legacy)["claims"][0]
+    bad_central = _sample_v41_stage_a_payload(tag="BAD")
+    bad_central["claims"][0]["central"] = "yes"
+    with pytest.raises(ValueError, match="central"):
+        validate_v41_stage_a_payload(bad_central)
+
+    # Defender allows core_gap on negative statuses and forces 'none' on unobservable/supported
+    def_ok = validate_v41_defender_payload(
+        {
+            "resolutions": [
+                {"charge_id": "Q1", "verification_status": "unsupported", "impact": "core_gap", "evidence_span": "Sec 4", "affected_claims": ["C1"], "resolution_note": "Direct rival missing."},
+                {"charge_id": "Q2", "verification_status": "unobservable", "impact": "core_gap", "evidence_span": "App B", "affected_claims": ["C1"], "resolution_note": "Omitted."},
+            ]
+        }
+    )
+    assert def_ok["resolutions"][0]["impact"] == "core_gap"
+    assert def_ok["resolutions"][1]["impact"] == "none"
+
+    # [CENTRAL] tag appears in rendered claim views and central claims survive the 8-claim cutoff
+    many_claims = _sample_v41_stage_a_payload(tag="CTAG")
+    many_claims["claims"] = [
+        {
+            "id": f"C{i}", "statement": f"Claim {i} text.", "scope": f"Scope {i}",
+            "assumptions": [], "dependencies": [], "source_spans": ["Sec 4"],
+            "central": (i == 10),
+        }
+        for i in range(1, 11)
+    ]
+    many_claims["internal_counterfactual_comparisons"] = [
+        {
+            "claim_id": f"C{i}", "baseline_type": "strong_prior", "baseline_description": f"Base_{i}",
+            "matched_constraints": "Equal compute", "metric": "Acc", "baseline_value": "50", "proposed_value": "60",
+            "net_delta_summary": f"+10_{i}",
+            "pareto_axes": {"quality_delta": "+10", "latency_log_ratio": "N/A", "compute_delta": "N/A", "memory_delta": "N/A", "robustness_delta": "N/A", "voi_exclusion_note": "N/A"},
+            "source_spans": [f"Table {i}"],
+        }
+        for i in range(1, 11)
+    ]
+    dos_central = TechnicalDossier("CTAG", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(many_claims)))
+    for aspect in ("novelty", "methodology", "experiments", "clarity", None):
+        rendered = dos_central.render_for_comparison("Paper_01", aspect=aspect)
+        assert "`C10` [CENTRAL]" in rendered, f"Missing [CENTRAL] in aspect={aspect}"
+    assert "`C10` [CENTRAL]" in dos_central.render_v41_claims_context()
+    # Central claim C10's P1 comparison survives the 8-item experiments cap
+    exp_central = dos_central.render_for_comparison("Paper_01", aspect="experiments")
+    assert "`C10` vs `strong_prior`" in exp_central
+    assert exp_central.count(" vs `strong_prior`") == 8
+    # Legacy payloads without central never emit [CENTRAL]
+    dos_leg = TechnicalDossier("LEG", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(legacy)))
+    assert "[CENTRAL]" not in dos_leg.render_for_comparison("Paper_01", aspect="novelty")
+
+
+def test_v41_value_isolation_clarity_neutral_fallback_and_symmetric_caps() -> None:
+    """Value block is blind to evidence_gaps/core_gap/audits; clarity has no fake praise; long fields clip cleanly."""
+    from p_accept.rubric import validate_v41_stage_a_payload, v41_to_dossier
+
+    base = _sample_v41_stage_a_payload(tag="ISO_V")
+    base["technical_validity_audit"]["evidence_gaps"] = []
+    dos_clean = TechnicalDossier("C1", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(base)))
+
+    mutated = _sample_v41_stage_a_payload(tag="ISO_V")
+    mutated["technical_validity_audit"]["evidence_gaps"] = [
+        {"claim_id": "C1", "status": "contradicted", "impact": "thesis_fatal", "causal_path": "Leak", "detail": "Fatal leak.", "source_spans": ["Sec 3"]},
+        {"claim_id": "C1", "status": "unsupported", "impact": "core_gap", "causal_path": "Rival", "detail": "Missing rival.", "source_spans": ["Sec 4"]},
+    ]
+    mutated["technical_validity_audit"]["proof_and_logic_status"] = "BROKEN PROOF"
+    mutated["technical_validity_audit"]["baseline_fairness_status"] = "UNFAIR"
+    mutated["technical_validity_audit"]["leakage_or_circularity_check"] = "LEAKED"
+    mutated["technical_validity_audit"]["compute_and_artifact_status"] = "MISSING"
+    mutated["hype_and_scope_alignment"][0]["supported_scope"] = "SENTINEL_SUPPORTED_SCOPE_MUTATION"
+    mutated["causal_replacement_ablations"] = [
+        {"claim_id": "C1", "target": "gate", "replacement_baseline": "none", "equivalent_budget_preserved": "no", "observed_delta": "collapsed", "status": "contradicted", "source_spans": ["Table 4"]}
+    ]
+    dos_bad = TechnicalDossier("C2", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(mutated)))
+
+    # Strict V | H=1 isolation: byte-identical value view despite fatal/core_gap/supported_scope audits
+    assert dos_clean.render_for_comparison("Paper_01", aspect="novelty") == dos_bad.render_for_comparison("Paper_01", aspect="novelty")
+    assert "SENTINEL_SUPPORTED_SCOPE_MUTATION" not in dos_bad.render_for_comparison("Paper_01", aspect="novelty")
+
+    # Clarity empty notes must never fabricate affirmative praise
+    clarity_clean = dos_clean.render_for_comparison("Paper_01", aspect="clarity")
+    assert "Definitions, experimental specs, and reproduction protocol clearly stated." not in clarity_clean
+    assert "No clarity or specification notes recorded." in clarity_clean
+
+    # Clarity filters relevance BEFORE minor-contradicted capping (3rd spec contradiction survives!)
+    three_minor = _sample_v41_stage_a_payload(tag="CLSPEC")
+    three_minor["technical_validity_audit"]["evidence_gaps"] = [
+        {"claim_id": "C1", "status": "contradicted", "impact": "localized_caveat", "causal_path": "Typo", "detail": "Unrelated slip A.", "source_spans": ["Table 1"]},
+        {"claim_id": "C1", "status": "contradicted", "impact": "localized_caveat", "causal_path": "Typo", "detail": "Unrelated slip B.", "source_spans": ["Table 2"]},
+        {"claim_id": "C1", "status": "contradicted", "impact": "localized_caveat", "causal_path": "Exposition", "detail": "Missing notation specification in Eq. 2.", "source_spans": ["Sec 3"]},
+    ]
+    dos_three = TechnicalDossier("CL3", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(three_minor)))
+    assert "Missing notation specification in Eq. 2." in dos_three.render_for_comparison("Paper_01", aspect="clarity")
+
+    # Clarity still finds an unobservable spec note sitting behind 10 scope_limited gaps
+    many_scope = _sample_v41_stage_a_payload(tag="SPEC")
+    many_scope["technical_validity_audit"]["evidence_gaps"] = [
+        {"claim_id": "C1", "status": "scope_limited", "impact": "localized_caveat", "causal_path": "Domain", "detail": f"Narrow domain {i}.", "source_spans": ["Sec 5"]}
+        for i in range(10)
+    ] + [
+        {"claim_id": "C1", "status": "unobservable", "impact": "none", "causal_path": "Trunc", "detail": "Hyperparameter pseudocode omitted.", "source_spans": ["App C"]}
+    ]
+    dos_spec = TechnicalDossier("C3", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(many_scope)))
+    assert "Hyperparameter pseudocode omitted." in dos_spec.render_for_comparison("Paper_01", aspect="clarity")
+
+    # Symmetric char caps trim extreme outliers without padding short papers
+    verbose = _sample_v41_stage_a_payload(tag="VERB")
+    verbose["claims"][0]["scope"] = "longscope " * 500
+    verbose["internal_counterfactual_comparisons"][0]["net_delta_summary"] = "delta " * 400
+    verbose["internal_counterfactual_comparisons"][0]["pareto_axes"] = {
+        "quality_delta": "+1.0pp " * 20,
+        "latency_log_ratio": "1.2x " * 20,
+        "compute_delta": "0% " * 20,
+        "memory_delta": "0GB " * 20,
+        "robustness_delta": "+0.5pp " * 20,
+        "voi_exclusion_note": "note " * 20,
+    }
+    verbose["internal_counterfactual_comparisons"][0]["source_spans"] = [f"Table {i}" for i in range(25)]
+    verbose["technical_validity_audit"]["proof_and_logic_status"] = "proof " * 500
+    dos_verb = TechnicalDossier("C4", "mock:m", v41_to_dossier(validate_v41_stage_a_payload(verbose)))
+    v_verb = dos_verb.render_for_comparison("Paper_01", aspect="novelty")
+    m_verb = dos_verb.render_for_comparison("Paper_01", aspect="methodology")
+    e_verb = dos_verb.render_for_comparison("Paper_01", aspect="experiments")
+    assert "longscope " * 100 not in v_verb and "..." in v_verb
+    assert "delta " * 100 not in v_verb
+    assert "proof " * 300 not in m_verb and "..." in m_verb
+    # Compact experiments P1 stays bounded
+    exp_p1_line = next(ln for ln in e_verb.splitlines() if " -> " in ln)
+    assert "41.2 -> 48.6" in exp_p1_line
+    assert "Table 24" not in exp_p1_line
+    assert len(exp_p1_line) < 550
+
+
+def test_v41_stage_a_max_tokens_floor() -> None:
+    """v4_1 Stage A requests use the raised output budget on both API and host-subagent paths."""
+    from p_accept.evaluators.subagent import HostSubagentOfflineEvaluator
+    from p_accept.rubric import V41_STAGE_A_MAX_TOKENS, evaluate_paper_v41
+
+    assert V41_STAGE_A_MAX_TOKENS >= 8192
+    seen: list[int] = []
+
+    class _TokenSpyEval(BaseOfflineEvaluator):
+        provider, model = "mock", "m1"
+
+        def complete_json(self, sys_p, usr_p, **kw):
+            seen.append(int(kw["max_tokens"]))
+            return EvalResponse(model="m1", provider="mock", raw_text="{}", parsed=_sample_v41_stage_a_payload(tag="TOK"))
+
+    evaluate_paper_v41("P1", "Blind text.", _TokenSpyEval())
+    assert seen == [V41_STAGE_A_MAX_TOKENS]
+
+    sub = HostSubagentOfflineEvaluator(model="subagent")
+    evaluate_paper_v41("P2", "Blind text.", sub)
+    assert sub.pending_tasks[0]["max_tokens"] == V41_STAGE_A_MAX_TOKENS

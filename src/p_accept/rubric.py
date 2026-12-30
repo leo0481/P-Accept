@@ -41,8 +41,9 @@ V41_VERIFICATION_STATUSES: frozenset[str] = frozenset(
     {"supported", "contradicted", "unsupported", "unobservable", "scope_limited", "not_applicable"}
 )
 V41_GAP_IMPACTS: frozenset[str] = frozenset(
-    {"thesis_fatal", "localized_caveat", "none", "undetermined"}
+    {"thesis_fatal", "core_gap", "localized_caveat", "none", "undetermined"}
 )
+V41_STAGE_A_MAX_TOKENS = 8192
 V41_BASELINE_TYPES: frozenset[str] = frozenset(
     {"naive_one_line", "strong_prior", "stripped_core", "same_budget", "analytical_bound"}
 )
@@ -67,8 +68,10 @@ def _normalize_v41_gap_impact(raw_imp: Any, status: str, *, ctx: str) -> str:
     """Normalize orthogonal v4_1 gap/resolution impact with strict thesis_fatal invariant.
 
     Only verified ``contradicted`` findings may carry ``thesis_fatal`` impact;
-    ``unsupported`` or ``scope_limited`` gaps clamp ``thesis_fatal`` down to
-    ``localized_caveat``, and non-negative statuses force ``none``.
+    ``unsupported`` or ``scope_limited`` gaps clamp ``thesis_fatal`` monotonically
+    to ``core_gap``, explicit ``core_gap`` is allowed on negative statuses
+    (``contradicted``, ``unsupported``, ``scope_limited``), and non-negative
+    statuses force ``none``.
     """
     if raw_imp is None or str(raw_imp).strip() == "":
         return "none" if status in _V41_ZERO_IMPACT_STATUSES else "undetermined"
@@ -78,7 +81,7 @@ def _normalize_v41_gap_impact(raw_imp: Any, status: str, *, ctx: str) -> str:
     if status in _V41_ZERO_IMPACT_STATUSES:
         return "none"
     if status in {"unsupported", "scope_limited"} and imp == "thesis_fatal":
-        return "localized_caveat"
+        return "core_gap"
     return imp
 
 
@@ -126,6 +129,11 @@ def _score_v41_findings(items: list[dict[str, Any]]) -> tuple[str, str]:
         return str(x.get("detail") or x.get("resolution_note") or "").strip()
 
     thesis_fatal_contra = [g for g in unique if _st(g) == "contradicted" and g.get("impact") == "thesis_fatal"]
+    core_gaps = [
+        g
+        for g in unique
+        if _st(g) in {"contradicted", "unsupported", "scope_limited"} and g.get("impact") == "core_gap"
+    ]
     undetermined_contra = [g for g in unique if _st(g) == "contradicted" and g.get("impact", "undetermined") == "undetermined"]
     undetermined_unsup = [g for g in unique if _st(g) == "unsupported" and g.get("impact", "undetermined") == "undetermined"]
     localized_caveats = [
@@ -137,6 +145,8 @@ def _score_v41_findings(items: list[dict[str, Any]]) -> tuple[str, str]:
 
     if thesis_fatal_contra:
         return "fatal", _msg(thesis_fatal_contra[0])
+    if core_gaps:
+        return "major", _msg(core_gaps[0])
     if undetermined_contra:
         return "major", _msg(undetermined_contra[0])
     if undetermined_unsup:
@@ -1508,16 +1518,18 @@ def validate_v41_stage_a_payload(parsed: Any) -> dict[str, Any]:
     for idx, c in enumerate(raw_claims, start=1):
         if not isinstance(c, dict):
             raise ValueError("v4_1 claims entries must be JSON objects.")
-        claims.append(
-            {
-                "id": str(c.get("id") or f"C{idx}").strip(),
-                "statement": _req_str(c, "statement", ctx=f"v4_1 claims[{idx}]"),
-                "scope": _req_str(c, "scope", ctx=f"v4_1 claims[{idx}]"),
-                "assumptions": _opt_str_list(c.get("assumptions")),
-                "dependencies": _opt_str_list(c.get("dependencies")),
-                "source_spans": _opt_str_list(c.get("source_spans")),
-            }
-        )
+        claim_entry: dict[str, Any] = {
+            "id": str(c.get("id") or f"C{idx}").strip(),
+            "statement": _req_str(c, "statement", ctx=f"v4_1 claims[{idx}]"),
+            "scope": _req_str(c, "scope", ctx=f"v4_1 claims[{idx}]"),
+            "assumptions": _opt_str_list(c.get("assumptions")),
+            "dependencies": _opt_str_list(c.get("dependencies")),
+            "source_spans": _opt_str_list(c.get("source_spans")),
+        }
+        # Preserve omission on legacy payloads so cached JSON round-trips unchanged.
+        if "central" in c and c["central"] is not None:
+            claim_entry["central"] = _require_bool(c["central"], f"v4_1 claims[{idx}].central")
+        claims.append(claim_entry)
 
     raw_comps = parsed.get("internal_counterfactual_comparisons")
     if not isinstance(raw_comps, list) or not raw_comps:
@@ -1691,14 +1703,14 @@ def v41_to_dossier(
         f"[{c['claim_id']} vs {c['baseline_type']}] {c['metric']}: {c['net_delta_summary']}"
         for c in validated["internal_counterfactual_comparisons"][:4]
     ] or ["Extracted claims only; no verified comparative margin reported."]
-    _imp_order = {"thesis_fatal": 0, "undetermined": 1, "localized_caveat": 2, "none": 3}
+    _imp_order = {"thesis_fatal": 0, "core_gap": 1, "undetermined": 2, "localized_caveat": 3, "none": 4}
     _st_order = {"contradicted": 0, "unsupported": 1, "scope_limited": 2, "unobservable": 3}
     weaknesses = [
         f"[{g['status'].upper()} | {g.get('impact', 'undetermined')} | {g['claim_id']}] "
         f"{g['detail']} (Path: {g['causal_path']})"
         for g in sorted(
             gaps,
-            key=lambda x: (_st_order.get(x["status"], 4), _imp_order.get(x.get("impact", "undetermined"), 4)),
+            key=lambda x: (_imp_order.get(x.get("impact", "undetermined"), 5), _st_order.get(x["status"], 4)),
         )[:6]
     ] or ["No concrete contradictions or missing controls observed in visible text."]
 
@@ -1929,11 +1941,11 @@ def evaluate_paper_v41(
                 system_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 image_paths=eff_images,
-                max_tokens=2600,
+                max_tokens=V41_STAGE_A_MAX_TOKENS,
                 record_template={"model": model_label, "vision_used": use_vision},
             )
             return None
-        req = _RubricPromptRequest(sys_prompt, user_prompt, eff_images, 2600)
+        req = _RubricPromptRequest(sys_prompt, user_prompt, eff_images, V41_STAGE_A_MAX_TOKENS)
         loaded = _run_validated_step(req, evaluator, validate_v41_stage_a_payload, "v41_stage_a")
         if checkpoint is not None:
             skeleton_data, pt, ct, lat, actual_vis = loaded
